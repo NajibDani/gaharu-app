@@ -92,46 +92,16 @@ class KeterlambatanController extends Controller
             }
         }
 
-        // Helper: Cek apakah suatu item keterlambatan berada di periode penggajian yang sudah terbayar
+        // Helper: Cek apakah periode aktif ($periode) untuk karyawan & pilihan_periode ini sudah terbayar
         $isItemPeriodPaid = function ($item, $pInfo) use ($paidStatusCache, $periode) {
             $kId = $item->karyawan_id;
             $pKey = $pInfo['key'] ?? 'REG';
-
-            // Tentukan pilihan_periode berdasarkan key periode
             $pilihanPeriode = ($pKey === 'P2') ? 2 : 1;
 
-            // Cek di cache: cocokkan berdasarkan periode bulan/tahun yang sedang ditampilkan
-            // Untuk periode lintas bulan, cek semua periode yang mungkin terkait
-            $periodesToCheck = [$periode];
+            $prd = $periode ?: Carbon::parse($item->tanggal)->format('Y-m');
+            $cacheKey = $kId . '_' . $prd . '_' . $pilihanPeriode;
 
-            // Jika item punya rentang spesifik yang lintas bulan, tambahkan periode bulan sebelumnya
-            if (!empty($pInfo['mulai'])) {
-                $periodeStart = Carbon::parse($pInfo['mulai'])->format('Y-m');
-                if (!in_array($periodeStart, $periodesToCheck)) {
-                    $periodesToCheck[] = $periodeStart;
-                }
-            }
-            if (!empty($pInfo['selesai'])) {
-                $periodeEnd = Carbon::parse($pInfo['selesai'])->format('Y-m');
-                if (!in_array($periodeEnd, $periodesToCheck)) {
-                    $periodesToCheck[] = $periodeEnd;
-                }
-            }
-
-            // Tambahkan juga periode berdasarkan tanggal item itu sendiri
-            $periodeItem = Carbon::parse($item->tanggal)->format('Y-m');
-            if (!in_array($periodeItem, $periodesToCheck)) {
-                $periodesToCheck[] = $periodeItem;
-            }
-
-            foreach ($periodesToCheck as $prd) {
-                $cacheKey = $kId . '_' . $prd . '_' . $pilihanPeriode;
-                if (isset($paidStatusCache[$cacheKey]) && $paidStatusCache[$cacheKey]) {
-                    return true;
-                }
-            }
-
-            return false;
+            return isset($paidStatusCache[$cacheKey]) && $paidStatusCache[$cacheKey];
         };
 
         // Variabel akumulasi: total potongan bulan ini HANYA dari periode yang belum terbayar
@@ -161,18 +131,20 @@ class KeterlambatanController extends Controller
 
             // Hanya akumulasikan jika periode BELUM terbayar
             if (!$isPaid) {
-                // Jika periode memiliki rentang tanggal spesifik (misal Periode A lintas bulan 21/10 - 21/11),
-                // akumulasi subtotal periode harus mencakup seluruh keterlambatan dalam rentang periode aktual s.d. bulan aktif
-                // TETAPI hanya jika periode tersebut belum terbayar
-                if (!empty($pInfo['mulai']) && !empty($pInfo['selesai']) && $pKey !== 'REG') {
-                    $akumulasiPerKaryawanPeriode[$kId][$pKey] = (float) Keterlambatan::where('karyawan_id', $kId)
-                        ->whereBetween('tanggal', [$pInfo['mulai'], $pInfo['selesai']])
-                        ->where('tanggal', '<=', $carbonPeriodeEnd)
-                        ->sum('potongan');
-                } else {
-                    if (!isset($akumulasiPerKaryawanPeriode[$kId][$pKey])) {
+                if (!isset($akumulasiPerKaryawanPeriode[$kId][$pKey])) {
+                    if ($karyawan && $periode) {
+                        $pilihanPeriode = ($pKey === 'P2') ? 2 : 1;
+                        $dateRange = Penggajian::getDateRangeForPayroll($karyawan, $periode, $pilihanPeriode);
+                        $rangeEnd = min($dateRange['end'], $carbonPeriodeEnd);
+
+                        $akumulasiPerKaryawanPeriode[$kId][$pKey] = (float) Keterlambatan::where('karyawan_id', $kId)
+                            ->whereBetween('tanggal', [$dateRange['start'], $rangeEnd])
+                            ->sum('potongan');
+                    } else {
                         $akumulasiPerKaryawanPeriode[$kId][$pKey] = 0;
+                        $akumulasiPerKaryawanPeriode[$kId][$pKey] += $item->potongan;
                     }
+                } elseif (!$karyawan || !$periode) {
                     $akumulasiPerKaryawanPeriode[$kId][$pKey] += $item->potongan;
                 }
 
