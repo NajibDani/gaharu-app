@@ -73,11 +73,69 @@ class KeterlambatanController extends Controller
         }
 
         // Hitung Akumulasi Potongan Per Karyawan & Per Periode Gaji Spesifik
+        // PENTING: Hanya akumulasikan potongan dari periode yang BELUM TERBAYAR (status_jurnal = false).
+        // Potongan dari periode yang sudah terbayar tetap tampil di tabel sebagai riwayat.
         $akumulasiPerKaryawanPeriode = [];
         $lastRowPerKaryawanPeriode   = [];
         $totalKejadian               = $listKeterlambatan->count();
-        $totalPotonganBulanIni       = $listKeterlambatan->sum('potongan');
         $carbonPeriodeEnd            = $periode ? Carbon::parse($periode . '-01')->endOfMonth()->format('Y-m-d') : date('Y-m-t');
+
+        // Pre-load status pembayaran (status_jurnal) per karyawan per periode dari tabel penggajian
+        // Key: "{karyawan_id}_{periode_bulan_tahun}_{pilihan_periode}" => bool (true = sudah terbayar)
+        $karyawanIds = $listKeterlambatan->pluck('karyawan_id')->unique()->values()->toArray();
+        $paidStatusCache = [];
+        if (!empty($karyawanIds)) {
+            $payrollRecords = Penggajian::whereIn('karyawan_id', $karyawanIds)->get();
+            foreach ($payrollRecords as $pr) {
+                $cacheKey = $pr->karyawan_id . '_' . $pr->periode_bulan_tahun . '_' . ($pr->pilihan_periode ?? 1);
+                $paidStatusCache[$cacheKey] = (bool) $pr->status_jurnal;
+            }
+        }
+
+        // Helper: Cek apakah suatu item keterlambatan berada di periode penggajian yang sudah terbayar
+        $isItemPeriodPaid = function ($item, $pInfo) use ($paidStatusCache, $periode) {
+            $kId = $item->karyawan_id;
+            $pKey = $pInfo['key'] ?? 'REG';
+
+            // Tentukan pilihan_periode berdasarkan key periode
+            $pilihanPeriode = ($pKey === 'P2') ? 2 : 1;
+
+            // Cek di cache: cocokkan berdasarkan periode bulan/tahun yang sedang ditampilkan
+            // Untuk periode lintas bulan, cek semua periode yang mungkin terkait
+            $periodesToCheck = [$periode];
+
+            // Jika item punya rentang spesifik yang lintas bulan, tambahkan periode bulan sebelumnya
+            if (!empty($pInfo['mulai'])) {
+                $periodeStart = Carbon::parse($pInfo['mulai'])->format('Y-m');
+                if (!in_array($periodeStart, $periodesToCheck)) {
+                    $periodesToCheck[] = $periodeStart;
+                }
+            }
+            if (!empty($pInfo['selesai'])) {
+                $periodeEnd = Carbon::parse($pInfo['selesai'])->format('Y-m');
+                if (!in_array($periodeEnd, $periodesToCheck)) {
+                    $periodesToCheck[] = $periodeEnd;
+                }
+            }
+
+            // Tambahkan juga periode berdasarkan tanggal item itu sendiri
+            $periodeItem = Carbon::parse($item->tanggal)->format('Y-m');
+            if (!in_array($periodeItem, $periodesToCheck)) {
+                $periodesToCheck[] = $periodeItem;
+            }
+
+            foreach ($periodesToCheck as $prd) {
+                $cacheKey = $kId . '_' . $prd . '_' . $pilihanPeriode;
+                if (isset($paidStatusCache[$cacheKey]) && $paidStatusCache[$cacheKey]) {
+                    return true;
+                }
+            }
+
+            return false;
+        };
+
+        // Variabel akumulasi: total potongan bulan ini HANYA dari periode yang belum terbayar
+        $totalPotonganBulanIni = 0;
 
         foreach ($listKeterlambatan as $item) {
             $karyawan = $item->karyawan;
@@ -93,22 +151,37 @@ class KeterlambatanController extends Controller
             $kId = $item->karyawan_id;
             $pKey = $pInfo['key'];
 
+            // Cek apakah item ini berada di periode yang sudah terbayar
+            $isPaid = $isItemPeriodPaid($item, $pInfo);
+            $item->is_period_paid = $isPaid;
+
             if (!isset($akumulasiPerKaryawanPeriode[$kId])) {
                 $akumulasiPerKaryawanPeriode[$kId] = [];
             }
 
-            // Jika periode memiliki rentang tanggal spesifik (misal Periode A lintas bulan 21/10 - 21/11),
-            // akumulasi subtotal periode harus mencakup seluruh keterlambatan dalam rentang periode aktual s.d. bulan aktif
-            if (!empty($pInfo['mulai']) && !empty($pInfo['selesai']) && $pKey !== 'REG') {
-                $akumulasiPerKaryawanPeriode[$kId][$pKey] = (float) Keterlambatan::where('karyawan_id', $kId)
-                    ->whereBetween('tanggal', [$pInfo['mulai'], $pInfo['selesai']])
-                    ->where('tanggal', '<=', $carbonPeriodeEnd)
-                    ->sum('potongan');
+            // Hanya akumulasikan jika periode BELUM terbayar
+            if (!$isPaid) {
+                // Jika periode memiliki rentang tanggal spesifik (misal Periode A lintas bulan 21/10 - 21/11),
+                // akumulasi subtotal periode harus mencakup seluruh keterlambatan dalam rentang periode aktual s.d. bulan aktif
+                // TETAPI hanya jika periode tersebut belum terbayar
+                if (!empty($pInfo['mulai']) && !empty($pInfo['selesai']) && $pKey !== 'REG') {
+                    $akumulasiPerKaryawanPeriode[$kId][$pKey] = (float) Keterlambatan::where('karyawan_id', $kId)
+                        ->whereBetween('tanggal', [$pInfo['mulai'], $pInfo['selesai']])
+                        ->where('tanggal', '<=', $carbonPeriodeEnd)
+                        ->sum('potongan');
+                } else {
+                    if (!isset($akumulasiPerKaryawanPeriode[$kId][$pKey])) {
+                        $akumulasiPerKaryawanPeriode[$kId][$pKey] = 0;
+                    }
+                    $akumulasiPerKaryawanPeriode[$kId][$pKey] += $item->potongan;
+                }
+
+                $totalPotonganBulanIni += $item->potongan;
             } else {
+                // Periode sudah terbayar: set akumulasi 0 (sudah terbayar, tidak perlu ditagih lagi)
                 if (!isset($akumulasiPerKaryawanPeriode[$kId][$pKey])) {
                     $akumulasiPerKaryawanPeriode[$kId][$pKey] = 0;
                 }
-                $akumulasiPerKaryawanPeriode[$kId][$pKey] += $item->potongan;
             }
 
             $lastRowPerKaryawanPeriode[$kId][$pKey] = $item->id;
