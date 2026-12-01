@@ -1400,6 +1400,63 @@ class StokGudangController extends Controller
             // Dinonaktifkan agar Buku Pembantu Mutasi tidak membuat transaksi transfer_ck fiktif/ganda
             $allocations = collect();
 
+            // Jika user menekan Refresh Data Mutasi, bersihkan transfer_ck yang berasal dari pesanan customer Central Kitchen & duplikatnya
+            if ($request->boolean('refresh')) {
+                $ckErrRows = DB::table('transaksi_stok as ts')
+                    ->join('produksi as p', 'ts.source_id', '=', 'p.id')
+                    ->join('pesanan as pes', 'p.pesanan_id', '=', 'pes.id')
+                    ->join('customers as c', 'pes.customer_id', '=', 'c.id')
+                    ->where('ts.source_type', 'transfer_ck')
+                    ->where('ts.tipe', 'masuk')
+                    ->whereRaw('LOWER(c.nama) LIKE ?', ['%central kitchen%'])
+                    ->when($barangId, fn($q) => $q->where('ts.barang_id', $barangId))
+                    ->when($gudangId, fn($q) => $q->where('ts.gudang_tujuan_id', $gudangId))
+                    ->select('ts.id', 'ts.barang_id', 'ts.gudang_tujuan_id', 'ts.divisi_tujuan_id', 'p.kode_produksi')
+                    ->get();
+
+                foreach ($ckErrRows as $errRow) {
+                    DB::table('transaksi_stok')->where('id', $errRow->id)->delete();
+                    if (!empty($errRow->kode_produksi)) {
+                        DB::table('stok_gudang_batch')
+                            ->where('gudang_id', $errRow->gudang_tujuan_id)
+                            ->where('barang_id', $errRow->barang_id)
+                            ->where('batch_number', 'like', 'TRANSFER-CK-' . $errRow->kode_produksi . '%')
+                            ->delete();
+                    }
+                    $affectedItems[] = [
+                        'barang_id' => $errRow->barang_id,
+                        'gudang_id' => $errRow->gudang_tujuan_id,
+                        'divisi_id' => $errRow->divisi_tujuan_id,
+                    ];
+                }
+
+                $dupRows = DB::table('transaksi_stok')
+                    ->where('source_type', 'transfer_ck')
+                    ->where('tipe', 'masuk')
+                    ->when($barangId, fn($q) => $q->where('barang_id', $barangId))
+                    ->when($gudangId, fn($q) => $q->where('gudang_tujuan_id', $gudangId))
+                    ->select('source_id', 'barang_id', 'gudang_tujuan_id', 'divisi_tujuan_id', DB::raw('MIN(id) as keep_id'), DB::raw('COUNT(*) as cnt'))
+                    ->groupBy('source_id', 'barang_id', 'gudang_tujuan_id', 'divisi_tujuan_id')
+                    ->having('cnt', '>', 1)
+                    ->get();
+
+                foreach ($dupRows as $dRow) {
+                    DB::table('transaksi_stok')
+                        ->where('source_type', 'transfer_ck')
+                        ->where('tipe', 'masuk')
+                        ->where('source_id', $dRow->source_id)
+                        ->where('barang_id', $dRow->barang_id)
+                        ->where('gudang_tujuan_id', $dRow->gudang_tujuan_id)
+                        ->where('id', '!=', $dRow->keep_id)
+                        ->delete();
+                    $affectedItems[] = [
+                        'barang_id' => $dRow->barang_id,
+                        'gudang_id' => $dRow->gudang_tujuan_id,
+                        'divisi_id' => $dRow->divisi_tujuan_id,
+                    ];
+                }
+            }
+
             foreach ($allocations as $al) {
                 [$outletGudangId, $kitchenDivId] = $resolveOutletInfo(
                     $al->pesanan_gudang_id,
