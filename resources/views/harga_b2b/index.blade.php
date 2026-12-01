@@ -490,19 +490,19 @@
                         </div>
 
                         {{-- RINCIAN KOMPONEN BIAYA (BBB, BTKL, BOP) --}}
-                        <div class="card border-0 bg-light rounded-3 p-3">
-                            <div class="row g-2 small">
-                                <div class="col-md-4 d-flex justify-content-between">
-                                    <span class="text-muted">Biaya Bahan Baku (BBB):</span>
-                                    <strong id="modalHppBbbSummary">Rp 0</strong>
+                        <div class="card border bg-light rounded-3 p-3">
+                            <div class="row g-3 text-center">
+                                <div class="col-md-4 border-end-md">
+                                    <div class="text-muted small mb-1">Biaya Bahan Baku (BBB)</div>
+                                    <div class="fw-bold text-dark fs-6" id="modalHppBbbSummary">Rp 0</div>
                                 </div>
-                                <div class="col-md-4 d-flex justify-content-between">
-                                    <span class="text-muted">BTKL (20%):</span>
-                                    <strong id="modalHppBtklSummary">Rp 0</strong>
+                                <div class="col-md-4 border-end-md">
+                                    <div class="text-muted small mb-1">BTKL (20%)</div>
+                                    <div class="fw-bold text-dark fs-6" id="modalHppBtklSummary">Rp 0</div>
                                 </div>
-                                <div class="col-md-4 d-flex justify-content-between">
-                                    <span class="text-muted">BOP (10%):</span>
-                                    <strong id="modalHppBopSummary">Rp 0</strong>
+                                <div class="col-md-4">
+                                    <div class="text-muted small mb-1">BOP (10%)</div>
+                                    <div class="fw-bold text-dark fs-6" id="modalHppBopSummary">Rp 0</div>
                                 </div>
                             </div>
                         </div>
@@ -513,6 +513,9 @@
                         <i class="bi bi-info-circle me-1"></i>HPP otomatis mengalkulasi biaya bahan baku FIFO riil + 30% konversi (BTKL 20% &amp; BOP 10%).
                     </div>
                     <div class="d-flex gap-2">
+                        <button type="button" class="btn btn-success px-3 fw-semibold d-flex align-items-center gap-1.5 rounded-3" id="btnSaveImageHpp" title="Simpan rincian HPP sebagai gambar PNG">
+                            <i class="bi bi-image" id="iconSaveImageHpp"></i> <span>Save Image</span>
+                        </button>
                         <button type="button" class="btn btn-outline-primary px-3 fw-semibold d-flex align-items-center gap-1.5 rounded-3" id="btnRefreshHppFooter">
                             <i class="bi bi-arrow-clockwise" id="iconRefreshFooter"></i> Refresh HPP &amp; Resep Terbaru
                         </button>
@@ -1034,7 +1037,48 @@
                     fetchHppDetail(currentHppBarangId, true, tanggal);
                 });
             }
+
+            // Tombol Save Image
+            const btnSaveImageHpp = document.getElementById('btnSaveImageHpp');
+            if (btnSaveImageHpp) {
+                btnSaveImageHpp.addEventListener('click', function() {
+                    const contentEl = document.getElementById('modalHppContent');
+                    if (!contentEl || contentEl.style.display === 'none') {
+                        alert('Data HPP belum selesai dimuat.');
+                        return;
+                    }
+                    if (typeof html2canvas === 'undefined') {
+                        alert('Library html2canvas belum dimuat. Silakan muat ulang halaman.');
+                        return;
+                    }
+
+                    const originalHtml = btnSaveImageHpp.innerHTML;
+                    btnSaveImageHpp.disabled = true;
+                    btnSaveImageHpp.innerHTML = '<span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span> <span>Menyimpan...</span>';
+
+                    html2canvas(contentEl, {
+                        scale: 2,
+                        useCORS: true,
+                        backgroundColor: '#ffffff',
+                        logging: false
+                    }).then(canvas => {
+                        const safeName = (currentHppBarangNama || 'Produk').replace(/[^a-zA-Z0-9_-]/g, '_');
+                        const tanggal = document.getElementById('inputTanggalHppRef')?.value || new Date().toISOString().slice(0, 10);
+                        const link = document.createElement('a');
+                        link.download = `HPP_B2B_${safeName}_${tanggal}.png`;
+                        link.href = canvas.toDataURL('image/png');
+                        link.click();
+                    }).catch(err => {
+                        console.error('Gagal menyimpan gambar HPP:', err);
+                        alert('Gagal menyimpan gambar: ' + err.message);
+                    }).finally(() => {
+                        btnSaveImageHpp.disabled = false;
+                        btnSaveImageHpp.innerHTML = originalHtml;
+                    });
+                });
+            }
         });
     </script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
 </x-app-layout>
 
