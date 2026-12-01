@@ -1,16 +1,21 @@
 <x-app-layout>
     <x-slot name="header">
+        <div class="xmas-plaid-strip xmas-content-plaid mb-2 rounded-1" aria-hidden="true"></div>
         <div class="d-flex justify-content-between align-items-center py-0.5">
             <div>
-                <h4 class="fw-bold m-0" style="color:#9c4f18; font-size: 1.25rem;">Dashboard Operasional</h4>
+                <h4 class="fw-bold m-0 d-flex align-items-center gap-2" style="color:#9c4f18; font-size: 1.25rem;">
+                    <svg class="xmas-title-star" viewBox="0 0 24 24" fill="#C9A24B" aria-hidden="true"><path d="M12 2l2.6 6.2L21 9l-4.8 4.4L17.4 20 12 16.6 6.6 20l1.2-6.6L3 9l6.4-.8z"/></svg>
+                    <span>Dashboard Operasional</span>
+                </h4>
                 <small class="text-muted" style="font-size: 0.7rem;">Ringkasan aktivitas ERP Gaharu</small>
             </div>
             @if(in_array(auth()->user()->role->nama ?? '', ['Kepala Outlet Gaharu', 'Direktur Keuangan', 'Super Admin', 'Administrator']))
-                <a href="{{ route('dashboard.keuangan') }}" class="btn text-white fw-bold d-flex align-items-center gap-1.5 transition" style="background-color: #9c4f18; border-radius: 6px; font-size: 0.75rem; padding: 6px 12px;">
+                <a href="{{ route('dashboard.keuangan') }}" class="btn text-white fw-bold d-flex align-items-center gap-1.5 transition xmas-btn-keuangan" style="background-color: #9c4f18; border-radius: 6px; font-size: 0.75rem; padding: 6px 12px;">
                     <i class="bi bi-wallet2"></i> Buka Dashboard Keuangan
                 </a>
             @endif
         </div>
+        <div class="xmas-tricolor-line xmas-header-tricolor mt-2" aria-hidden="true"></div>
     </x-slot>
 
     @php
@@ -47,7 +52,7 @@
                         <input type="date" id="tgl_selesai" name="tgl_selesai" class="form-control form-control-sm" value="{{ $endDate }}" style="font-size: 0.75rem; width: 140px;">
                     </div>
                     <div class="col-auto d-flex gap-1">
-                        <button type="submit" class="btn btn-sm text-white fw-bold" style="background:#9c4f18; font-size: 0.75rem; padding: 4px 12px;">
+                        <button type="submit" class="btn btn-sm text-white fw-bold xmas-btn-terapkan" style="background:#9c4f18; font-size: 0.75rem; padding: 4px 12px;">
                             <i class="bi bi-search me-1"></i> Terapkan
                         </button>
                         <a href="{{ route('dashboard') }}" class="btn btn-sm btn-outline-secondary" style="font-size: 0.75rem; padding: 4px 10px;" title="Reset Filter">
@@ -61,7 +66,7 @@
         {{-- BARIS 1: DYNAMIC MINI SUMMARY CARDS --}}
         <div class="row gx-3 mb-3">
             <div class="{{ $cardColClass }} mb-2 mb-md-0">
-                <div class="card border-0 shadow-sm" style="border-left: 3px solid #9c4f18 !important; background: #fff; height: 100%;">
+                <div class="card border-0 shadow-sm xmas-stat-card-1" style="border-left: 3px solid #9c4f18 !important; background: #fff; height: 100%;">
                     <div class="card-body p-2 px-3">
                         <div class="text-muted text-uppercase fw-bold" style="font-size: 0.65rem; letter-spacing: 0.5px;">Nilai Inventory Saat Ini</div>
                         <h4 class="fw-bold m-0" style="color:#9c4f18; font-size: 1.2rem;">Rp {{ number_format($inventoryValue, 0, ',', '.') }}</h4>
@@ -72,7 +77,7 @@
 
             @if($hasPurchaseAccess)
             <div class="{{ $cardColClass }} mb-2 mb-md-0">
-                <div class="card border-0 shadow-sm" style="border-left: 3px solid #d88656 !important; background: #fff; height: 100%;">
+                <div class="card border-0 shadow-sm xmas-stat-card-2" style="border-left: 3px solid #d88656 !important; background: #fff; height: 100%;">
                     <div class="card-body p-2 px-3">
                         <div class="text-muted text-uppercase fw-bold" style="font-size: 0.65rem; letter-spacing: 0.5px;">Pembelian Bulan Ini</div>
                         <h4 class="fw-bold m-0" style="color:#d88656; font-size: 1.2rem;">Rp {{ number_format($pembelianBulanIni, 0, ',', '.') }}</h4>
@@ -84,7 +89,7 @@
 
             @if($hasB2bAccess)
             <div class="{{ $cardColClass }} mb-2 mb-md-0">
-                <div class="card border-0 shadow-sm" style="border-left: 3px solid #28a745 !important; background: #fff; height: 100%;">
+                <div class="card border-0 shadow-sm xmas-stat-card-3" style="border-left: 3px solid #28a745 !important; background: #fff; height: 100%;">
                     <div class="card-body p-2 px-3">
                         <div class="text-muted text-uppercase fw-bold" style="font-size: 0.65rem; letter-spacing: 0.5px;">Total Pesanan B2B</div>
                         <h4 class="fw-bold m-0" style="color:#28a745; font-size: 1.2rem;">{{ number_format($totalPesanan, 0) }} Pesanan</h4>
@@ -95,7 +100,7 @@
             @endif
 
             <div class="{{ $cardColClass }}">
-                <div class="card border-0 shadow-sm" style="border-left: 3px solid #17a2b8 !important; background: #fff; height: 100%;">
+                <div class="card border-0 shadow-sm xmas-stat-card-4" style="border-left: 3px solid #17a2b8 !important; background: #fff; height: 100%;">
                     <div class="card-body p-2 px-3">
                         <div class="text-muted text-uppercase fw-bold" style="font-size: 0.65rem; letter-spacing: 0.5px;">Total Varian Barang</div>
                         <h4 class="fw-bold m-0" style="color:#17a2b8; font-size: 1.2rem;">{{ number_format($totalProduk, 0) }} Item</h4>
@@ -247,7 +252,14 @@
 
             {{-- SEKTOR KANAN: BARANG HAMPIR HABIS --}}
             <div class="col-lg-4 mt-3 mt-lg-0">
-                <div class="card border-0 shadow-sm h-100 d-flex flex-column justify-content-between">
+                <div class="card border-0 shadow-sm h-100 d-flex flex-column justify-content-between xmas-stok-card">
+                    <svg class="xmas-stok-bow" viewBox="0 0 110 58" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+                        <path d="M48 30 L32 55 L42 51 L51 32 Z" fill="#8C2323"/>
+                        <path d="M62 30 L78 55 L68 51 L59 32 Z" fill="#8C2323"/>
+                        <path d="M52 26 C36 6, 8 10, 12 28 C16 42, 40 34, 52 28 Z" fill="#A62B2B"/>
+                        <path d="M58 26 C74 6, 102 10, 98 28 C94 42, 70 34, 58 28 Z" fill="#A62B2B"/>
+                        <circle cx="55" cy="27" r="8" fill="#C23030"/>
+                    </svg>
                     <div class="card-body p-3">
                         <div class="d-flex justify-content-between align-items-center mb-2">
                             <h6 class="fw-bold m-0" style="color:#dc3545; font-size: 0.8rem;">
@@ -285,6 +297,7 @@
             </div>
 
         </div>
+        <div class="xmas-pine-row xmas-content-pines" aria-hidden="true"></div>
     </div>
 
     {{-- SCRIPTS GRAPH --}}
@@ -299,13 +312,13 @@
                 labels: @json($labelsPos),
                 datasets: [{
                     data: @json($dataPos),
-                    borderColor: '#9c4f18',
-                    backgroundColor: 'rgba(156,79,24,0.05)',
+                    borderColor: '#A62B2B',
+                    backgroundColor: 'rgba(166,43,43,0.08)',
                     tension: 0.3,
                     fill: true,
                     borderWidth: 2,
                     pointRadius: 2.5,
-                    pointBackgroundColor: '#9c4f18'
+                    pointBackgroundColor: '#A62B2B'
                 }]
             },
             options: {
@@ -336,7 +349,7 @@
                 labels: @json($labelsB2b),
                 datasets: [{
                     data: @json($dataB2b),
-                    backgroundColor: '#28a745',
+                    backgroundColor: '#2F5D50',
                     borderRadius: 4,
                     borderWidth: 0
                 }]
@@ -369,13 +382,13 @@
                 labels: @json($labelsPembelian),
                 datasets: [{
                     data: @json($dataPembelian),
-                    borderColor: '#d88656',
-                    backgroundColor: 'rgba(216,134,86,0.05)',
+                    borderColor: '#C9A24B',
+                    backgroundColor: 'rgba(201,162,75,0.1)',
                     tension: 0.3,
                     fill: true,
                     borderWidth: 2,
                     pointRadius: 2.5,
-                    pointBackgroundColor: '#d88656'
+                    pointBackgroundColor: '#C9A24B'
                 }]
             },
             options: {

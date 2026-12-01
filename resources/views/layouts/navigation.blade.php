@@ -60,9 +60,19 @@
     <div>
         <div class="sidebar-logo position-relative">
             <button type="button" class="btn-close btn-close-white d-lg-none position-absolute top-50 end-0 translate-middle-y me-3" id="sidebarCloseMobile" aria-label="Tutup Menu"></button>
+            <div class="xmas-sidebar-bow-wrap" aria-hidden="true">
+                <svg class="xmas-sidebar-bow" viewBox="0 0 110 58" fill="none" xmlns="http://www.w3.org/2000/svg">
+                    <path d="M48 30 L32 55 L42 51 L51 32 Z" fill="#8C2323"/>
+                    <path d="M62 30 L78 55 L68 51 L59 32 Z" fill="#8C2323"/>
+                    <path d="M52 26 C36 6, 8 10, 12 28 C16 42, 40 34, 52 28 Z" fill="#A62B2B"/>
+                    <path d="M58 26 C74 6, 102 10, 98 28 C94 42, 70 34, 58 28 Z" fill="#A62B2B"/>
+                    <circle cx="55" cy="27" r="8" fill="#C23030"/>
+                </svg>
+            </div>
             <a href="{{ route('dashboard') }}">
                 <x-application-logo class="mx-auto" style="height:55px; width:auto;" />
             </a>
+            <div class="xmas-tricolor-line xmas-sidebar-tricolor" aria-hidden="true"></div>
         </div>
 
         <div class="sidebar-menu">
@@ -453,6 +463,7 @@
             </button>
         </form>
     </div>
+    <div class="xmas-pine-row xmas-sidebar-pines" aria-hidden="true"></div>
 </div>
 
 {{-- Toast Notifikasi Reorder Menu Sidebar --}}

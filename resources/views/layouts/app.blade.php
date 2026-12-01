@@ -690,9 +690,10 @@
         }
     </style>
     @stack('styles')
+    <link rel="stylesheet" href="{{ asset('css/christmas-theme.css') }}">
 </head>
 
-<body>
+<body class="theme-christmas">
 
     {{-- ── POPUP TOAST NOTIFICATION ── --}}
     <div class="popup-toast-wrapper" id="popupToastWrapper">

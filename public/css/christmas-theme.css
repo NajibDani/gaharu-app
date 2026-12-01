@@ -1,0 +1,359 @@
+/* ==========================================================================
+   GAHARU ERP - MINIMALIST CHRISTMAS THEME
+   Rollback: Hapus import file ini atau hapus class .theme-christmas pada <body>
+   ========================================================================== */
+
+:root,
+.theme-christmas {
+    --xmas-red: #A62B2B;
+    --xmas-red-dark: #7D1F1F;
+    --xmas-green: #2F5D50;
+    --xmas-green-light: #3A6B4F;
+    --xmas-gold: #C9A24B;
+    --xmas-cream: #F8F5EF;
+    --xmas-brown: #8B4A1F;
+}
+
+/* Shared Decorative Components */
+.theme-christmas .xmas-tricolor-line {
+    height: 3px;
+    width: 100%;
+    background: linear-gradient(90deg, var(--xmas-red) 0% 33.33%, var(--xmas-gold) 33.33% 66.66%, var(--xmas-green) 66.66% 100%);
+    pointer-events: none;
+}
+
+.theme-christmas .xmas-plaid-strip {
+    width: 100%;
+    background:
+        repeating-linear-gradient(90deg, rgba(47, 93, 80, 0.75) 0 10px, transparent 10px 24px),
+        repeating-linear-gradient(0deg, rgba(47, 93, 80, 0.55) 0 4px, transparent 4px 9px),
+        repeating-linear-gradient(90deg, rgba(201, 162, 75, 0.9) 0 1px, transparent 1px 24px),
+        var(--xmas-red);
+    pointer-events: none;
+}
+
+.theme-christmas .xmas-pine-row {
+    width: 100%;
+    height: 40px;
+    background-repeat: repeat-x;
+    background-position: bottom center;
+    background-size: 40px 60px;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='40' height='60' viewBox='0 0 40 60'%3E%3Crect x='17' y='48' width='6' height='12' fill='%236B4A2F'/%3E%3Cpolygon points='20,18 4,48 36,48' fill='%232F5D50'/%3E%3Cpolygon points='20,10 7,34 33,34' fill='%233A6B4F'/%3E%3Cpolygon points='20,3 11,21 29,21' fill='%232F5D50'/%3E%3Cpolygon points='20,3 16,10 24,10' fill='%23F4F1EA'/%3E%3C/svg%3E");
+    pointer-events: none;
+}
+
+/* ==========================================================================
+   LOGIN PAGE (.xmas-login-page)
+   ========================================================================== */
+.theme-christmas.xmas-login-page {
+    position: relative;
+    overflow-x: clip;
+}
+
+/* Subtle dark pine-green gradient overlay over background photo */
+.theme-christmas .xmas-login-overlay {
+    position: fixed;
+    inset: 0;
+    background: linear-gradient(180deg, rgba(24, 48, 41, 0.42) 0%, rgba(47, 93, 80, 0.28) 55%, rgba(24, 48, 41, 0.55) 100%);
+    pointer-events: none;
+    z-index: 0;
+}
+
+/* Snowfall Layer (Login only, <= 24 particles, hidden on <= 768px) */
+.theme-christmas .xmas-snow-layer {
+    display: none;
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    z-index: 1;
+    overflow: hidden;
+}
+
+.theme-christmas .xmas-snowflake {
+    position: absolute;
+    top: -12px;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: rgba(248, 245, 239, 0.8);
+    will-change: transform, opacity;
+    animation: xmas-snow-fall linear infinite;
+}
+
+@keyframes xmas-snow-fall {
+    0% {
+        transform: translate3d(0, -10px, 0);
+        opacity: 0;
+    }
+    10% {
+        opacity: 0.85;
+    }
+    90% {
+        opacity: 0.75;
+    }
+    100% {
+        transform: translate3d(24px, 105vh, 0);
+        opacity: 0;
+    }
+}
+
+.theme-christmas .xmas-snowflake:nth-child(odd) {
+    width: 4px;
+    height: 4px;
+}
+
+/* Login Card Overrides */
+.theme-christmas .auth-card,
+.theme-christmas .login-card {
+    position: relative;
+    z-index: 2;
+    border: 1.5px solid rgba(201, 162, 75, 0.45) !important;
+}
+
+.theme-christmas .xmas-login-bow {
+    position: absolute;
+    top: -28px;
+    left: 50%;
+    transform: translateX(-50%);
+    width: clamp(72px, 14vw, 110px);
+    height: auto;
+    pointer-events: none;
+    z-index: 3;
+}
+
+.theme-christmas .xmas-logo-wrap {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+}
+
+.theme-christmas .xmas-logo-tricolor {
+    width: 120px;
+    margin: 10px auto 0;
+}
+
+/* Login Form Controls */
+.theme-christmas.xmas-login-page input:focus,
+.theme-christmas.xmas-login-page .form-control:focus {
+    border-color: var(--xmas-gold) !important;
+    box-shadow: 0 0 0 0.2rem rgba(201, 162, 75, 0.22) !important;
+}
+
+.theme-christmas.xmas-login-page button[type="submit"],
+.theme-christmas.xmas-login-page .btn-primary {
+    background-color: var(--xmas-red) !important;
+    border-color: var(--xmas-red) !important;
+    color: #ffffff !important;
+}
+
+.theme-christmas.xmas-login-page button[type="submit"]:hover,
+.theme-christmas.xmas-login-page .btn-primary:hover {
+    background-color: var(--xmas-red-dark) !important;
+    border-color: var(--xmas-red-dark) !important;
+}
+
+.theme-christmas .xmas-login-greeting {
+    position: relative;
+    z-index: 2;
+    text-align: center;
+    margin-top: 14px;
+    font-size: 0.85rem;
+    font-weight: 500;
+    letter-spacing: 0.04em;
+    color: var(--xmas-cream);
+    text-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
+}
+
+.theme-christmas .xmas-login-pines {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 18px;
+    height: 40px;
+    z-index: 1;
+}
+
+.theme-christmas .xmas-login-plaid {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 18px;
+    z-index: 2;
+}
+
+/* ==========================================================================
+   DASHBOARD & APP LAYOUT
+   ========================================================================== */
+.theme-christmas .xmas-sidebar-bow-wrap {
+    display: flex;
+    justify-content: center;
+    margin-bottom: -6px;
+    pointer-events: none;
+}
+
+.theme-christmas .xmas-sidebar-bow {
+    width: 64px;
+    height: auto;
+}
+
+.theme-christmas .xmas-sidebar-tricolor {
+    margin-top: 10px;
+}
+
+.theme-christmas .xmas-sidebar-pines {
+    margin-top: auto;
+    height: 44px;
+    flex-shrink: 0;
+}
+
+/* Sidebar Active Menu Gold Accent */
+.theme-christmas .sidebar .nav-link.active,
+.theme-christmas .sidebar a.active,
+.theme-christmas aside a.active {
+    color: var(--xmas-gold) !important;
+    border-left: 4px solid var(--xmas-gold) !important;
+}
+
+/* Content Top Plaid & Header Tricolor */
+.theme-christmas .xmas-content-plaid {
+    height: 12px;
+}
+
+.theme-christmas .xmas-header-tricolor {
+    height: 3px;
+}
+
+/* Dashboard Title Star */
+.theme-christmas .xmas-title-star {
+    width: 20px;
+    height: 20px;
+    flex-shrink: 0;
+}
+
+/* Dashboard Action Buttons */
+.theme-christmas .xmas-btn-keuangan {
+    background-color: var(--xmas-red) !important;
+    border-color: var(--xmas-red) !important;
+    color: #ffffff !important;
+}
+
+.theme-christmas .xmas-btn-keuangan:hover {
+    background-color: var(--xmas-red-dark) !important;
+    border-color: var(--xmas-red-dark) !important;
+}
+
+.theme-christmas .xmas-btn-terapkan {
+    background-color: var(--xmas-green) !important;
+    border-color: var(--xmas-green) !important;
+    color: #ffffff !important;
+}
+
+.theme-christmas .xmas-btn-terapkan:hover {
+    background-color: var(--xmas-green-light) !important;
+    border-color: var(--xmas-green-light) !important;
+}
+
+/* Inherited button accents on other pages */
+.theme-christmas .btn-primary {
+    background-color: var(--xmas-red);
+    border-color: var(--xmas-red);
+}
+
+.theme-christmas .btn-primary:hover {
+    background-color: var(--xmas-red-dark);
+    border-color: var(--xmas-red-dark);
+}
+
+/* Dashboard Stat Cards Left Border */
+.theme-christmas .xmas-stat-card-1 {
+    border-left: 5px solid var(--xmas-red) !important;
+}
+
+.theme-christmas .xmas-stat-card-2 {
+    border-left: 5px solid var(--xmas-green) !important;
+}
+
+.theme-christmas .xmas-stat-card-3 {
+    border-left: 5px solid var(--xmas-gold) !important;
+}
+
+.theme-christmas .xmas-stat-card-4 {
+    border-left: 5px solid var(--xmas-red) !important;
+}
+
+/* Stok Kritis Card Corner Bow */
+.theme-christmas .xmas-stok-card {
+    position: relative;
+}
+
+.theme-christmas .xmas-stok-bow {
+    position: absolute;
+    top: -16px;
+    right: -12px;
+    width: clamp(48px, 8vw, 72px);
+    height: auto;
+    pointer-events: none;
+    z-index: 2;
+}
+
+.theme-christmas .xmas-content-pines {
+    height: 48px;
+    margin-top: 24px;
+}
+
+/* ==========================================================================
+   RESPONSIVE BREAKPOINTS (Mobile-First)
+   ========================================================================== */
+/* <= 480px (HP) */
+@media (max-width: 480px) {
+    .theme-christmas .xmas-login-bow {
+        width: 72px;
+        top: -20px;
+    }
+
+    .theme-christmas .xmas-login-pines {
+        height: 32px;
+    }
+
+    .theme-christmas .xmas-stok-bow {
+        width: 48px;
+        top: -10px;
+        right: 4px;
+    }
+
+    .theme-christmas .xmas-content-pines {
+        height: 36px;
+    }
+}
+
+/* <= 768px (HP besar / Tablet kecil) */
+@media (max-width: 768px) {
+    .theme-christmas .xmas-snow-layer {
+        display: none !important;
+    }
+
+    .theme-christmas .xmas-sidebar-pines {
+        display: none;
+    }
+}
+
+/* >= 769px (Tablet & PC) */
+@media (min-width: 769px) {
+    .theme-christmas .xmas-snow-layer {
+        display: block;
+    }
+
+    .theme-christmas .xmas-login-pines {
+        height: 56px;
+    }
+}
+
+/* Reduced Motion */
+@media (prefers-reduced-motion: reduce) {
+    .theme-christmas .xmas-snowflake {
+        animation: none !important;
+        display: none !important;
+    }
+}

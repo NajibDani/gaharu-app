@@ -10,6 +10,7 @@
     <link rel="preconnect" href="https://fonts.bunny.net">
     <link href="https://fonts.bunny.net/css?family=figtree:300,400,500,600,700&display=swap" rel="stylesheet" />
     @vite(['resources/css/app.css', 'resources/js/app.js'])
+    <link rel="stylesheet" href="{{ asset('css/christmas-theme.css') }}">
     <style>
         *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
@@ -236,19 +237,44 @@
         }
     </style>
 </head>
-<body>
+<body class="theme-christmas xmas-login-page">
+
+    {{-- Christmas Decorative Layers (aria-hidden, pointer-events: none) --}}
+    <div class="xmas-login-overlay" aria-hidden="true"></div>
+    <div class="xmas-snow-layer" aria-hidden="true">
+        @for ($i = 0; $i < 20; $i++)
+            <span class="xmas-snowflake" style="left: {{ ($i * 5 + 2) % 98 }}%; animation-duration: {{ 7 + ($i % 5) * 1.5 }}s; animation-delay: -{{ ($i * 0.7) }}s;"></span>
+        @endfor
+    </div>
 
     <div class="auth-card-wrapper">
         {{-- ── LOGO DI ATAS KARTU ── --}}
-        <a href="{{ route('dashboard') }}" class="brand-logo">
-            <x-application-logo style="height:64px; width:auto; filter:brightness(0) invert(1);" />
-        </a>
+        <div class="xmas-logo-wrap">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="#C9A24B" aria-hidden="true"><path d="M12 2l2.6 6.2L21 9l-4.8 4.4L17.4 20 12 16.6 6.6 20l1.2-6.6L3 9l6.4-.8z"/></svg>
+            <a href="{{ route('dashboard') }}" class="brand-logo" style="margin-bottom: 0;">
+                <x-application-logo style="height:64px; width:auto; filter:brightness(0) invert(1);" />
+            </a>
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="#C9A24B" aria-hidden="true"><path d="M12 2l2.6 6.2L21 9l-4.8 4.4L17.4 20 12 16.6 6.6 20l1.2-6.6L3 9l6.4-.8z"/></svg>
+        </div>
+        <div class="xmas-tricolor-line xmas-logo-tricolor" style="margin-bottom: 24px;" aria-hidden="true"></div>
 
         {{-- ── GLASS LOGIN CARD ── --}}
         <div class="auth-card">
+            <svg class="xmas-login-bow" viewBox="0 0 110 58" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+                <path d="M48 30 L32 55 L42 51 L51 32 Z" fill="#8C2323"/>
+                <path d="M62 30 L78 55 L68 51 L59 32 Z" fill="#8C2323"/>
+                <path d="M52 26 C36 6, 8 10, 12 28 C16 42, 40 34, 52 28 Z" fill="#A62B2B"/>
+                <path d="M58 26 C74 6, 102 10, 98 28 C94 42, 70 34, 58 28 Z" fill="#A62B2B"/>
+                <circle cx="55" cy="27" r="8" fill="#C23030"/>
+            </svg>
             {{ $slot }}
         </div>
+
+        <p class="xmas-login-greeting" aria-hidden="true">Selamat Natal &amp; Tahun Baru</p>
     </div>
+
+    <div class="xmas-pine-row xmas-login-pines" aria-hidden="true"></div>
+    <div class="xmas-plaid-strip xmas-login-plaid" aria-hidden="true"></div>
 
 </body>
 </html>
