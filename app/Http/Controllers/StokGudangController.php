@@ -1400,6 +1400,32 @@ class StokGudangController extends Controller
             // Dinonaktifkan agar Buku Pembantu Mutasi tidak membuat transaksi transfer_ck fiktif/ganda
             $allocations = collect();
 
+            // Selalu bersihkan duplikasi transfer_ck masuk agar tidak ada mutasi ganda di Buku Pembantu
+            $dupRows = DB::table('transaksi_stok')
+                ->where('source_type', 'transfer_ck')
+                ->where('tipe', 'masuk')
+                ->when($barangId, fn($q) => $q->where('barang_id', $barangId))
+                ->select('source_id', 'barang_id', 'gudang_tujuan_id', DB::raw('MAX(divisi_tujuan_id) as divisi_tujuan_id'), DB::raw('MIN(id) as keep_id'), DB::raw('COUNT(*) as cnt'))
+                ->groupBy('source_id', 'barang_id', 'gudang_tujuan_id')
+                ->having('cnt', '>', 1)
+                ->get();
+
+            foreach ($dupRows as $dRow) {
+                DB::table('transaksi_stok')
+                    ->where('source_type', 'transfer_ck')
+                    ->where('tipe', 'masuk')
+                    ->where('source_id', $dRow->source_id)
+                    ->where('barang_id', $dRow->barang_id)
+                    ->where('gudang_tujuan_id', $dRow->gudang_tujuan_id)
+                    ->where('id', '!=', $dRow->keep_id)
+                    ->delete();
+                $affectedItems[] = [
+                    'barang_id' => $dRow->barang_id,
+                    'gudang_id' => $dRow->gudang_tujuan_id,
+                    'divisi_id' => $dRow->divisi_tujuan_id,
+                ];
+            }
+
             // Jika user menekan Refresh Data Mutasi, bersihkan transfer_ck yang berasal dari pesanan customer Central Kitchen & duplikatnya
             if ($request->boolean('refresh')) {
                 $ckErrRows = DB::table('transaksi_stok as ts')
