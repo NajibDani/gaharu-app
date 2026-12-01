@@ -1455,6 +1455,54 @@ class StokGudangController extends Controller
                         'divisi_id' => $dRow->divisi_tujuan_id,
                     ];
                 }
+
+                // Bersihkan juga source_type = 'pengiriman' yang berasal dari pesanan customer Central Kitchen & duplikatnya
+                $pengErrRows = DB::table('transaksi_stok as ts')
+                    ->join('pengiriman as peng', 'ts.source_id', '=', 'peng.id')
+                    ->join('pesanan as pes', 'peng.pesanan_id', '=', 'pes.id')
+                    ->join('customers as c', 'pes.customer_id', '=', 'c.id')
+                    ->where('ts.source_type', 'pengiriman')
+                    ->where('ts.tipe', 'masuk')
+                    ->whereRaw('LOWER(c.nama) LIKE ?', ['%central kitchen%'])
+                    ->when($barangId, fn($q) => $q->where('ts.barang_id', $barangId))
+                    ->when($gudangId, fn($q) => $q->where('ts.gudang_tujuan_id', $gudangId))
+                    ->select('ts.id', 'ts.barang_id', 'ts.gudang_tujuan_id', 'ts.divisi_tujuan_id')
+                    ->get();
+
+                foreach ($pengErrRows as $pErr) {
+                    DB::table('transaksi_stok')->where('id', $pErr->id)->delete();
+                    $affectedItems[] = [
+                        'barang_id' => $pErr->barang_id,
+                        'gudang_id' => $pErr->gudang_tujuan_id,
+                        'divisi_id' => $pErr->divisi_tujuan_id,
+                    ];
+                }
+
+                $pengDupRows = DB::table('transaksi_stok')
+                    ->where('source_type', 'pengiriman')
+                    ->where('tipe', 'masuk')
+                    ->when($barangId, fn($q) => $q->where('barang_id', $barangId))
+                    ->when($gudangId, fn($q) => $q->where('gudang_tujuan_id', $gudangId))
+                    ->select('source_id', 'barang_id', 'gudang_tujuan_id', 'divisi_tujuan_id', DB::raw('MIN(id) as keep_id'), DB::raw('COUNT(*) as cnt'))
+                    ->groupBy('source_id', 'barang_id', 'gudang_tujuan_id', 'divisi_tujuan_id')
+                    ->having('cnt', '>', 1)
+                    ->get();
+
+                foreach ($pengDupRows as $pdRow) {
+                    DB::table('transaksi_stok')
+                        ->where('source_type', 'pengiriman')
+                        ->where('tipe', 'masuk')
+                        ->where('source_id', $pdRow->source_id)
+                        ->where('barang_id', $pdRow->barang_id)
+                        ->where('gudang_tujuan_id', $pdRow->gudang_tujuan_id)
+                        ->where('id', '!=', $pdRow->keep_id)
+                        ->delete();
+                    $affectedItems[] = [
+                        'barang_id' => $pdRow->barang_id,
+                        'gudang_id' => $pdRow->gudang_tujuan_id,
+                        'divisi_id' => $pdRow->divisi_tujuan_id,
+                    ];
+                }
             }
 
             foreach ($allocations as $al) {
