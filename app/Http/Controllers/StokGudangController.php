@@ -1397,7 +1397,8 @@ class StokGudangController extends Controller
                 $allocQuery->where('app.produk_id', $barangId);
             }
 
-            $allocations = $allocQuery->get();
+            // Dinonaktifkan agar Buku Pembantu Mutasi tidak membuat transaksi transfer_ck fiktif/ganda
+            $allocations = collect();
 
             foreach ($allocations as $al) {
                 [$outletGudangId, $kitchenDivId] = $resolveOutletInfo(
