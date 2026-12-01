@@ -1812,34 +1812,8 @@ class StokGudangController extends Controller
                 $affectedItems[] = ['barang_id' => $al->produk_id, 'gudang_id' => $gudangCkId, 'divisi_id' => null];
             }
 
-            // 3. Periksa langsung dari tabel produksi & produksi_detail jika ada produksi Selesai yang belum dialokasikan
-            $prodDetailQuery = DB::table('produksi_detail as pd')
-                ->join('produksi as p', 'pd.produksi_id', '=', 'p.id')
-                ->leftJoin('pesanan as pes', 'p.pesanan_id', '=', 'pes.id')
-                ->leftJoin('customers as cust', 'pes.customer_id', '=', 'cust.id')
-                ->where(DB::raw('LOWER(p.status_produksi)'), 'selesai')
-                ->where('pd.qty', '>', 0)
-                ->select(
-                    'pd.*',
-                    'p.kode_produksi',
-                    'p.tanggal_selesai',
-                    'p.tanggal_mulai',
-                    'p.pesanan_id',
-                    'p.gudang_hasil_id',
-                    'pes.customer_id',
-                    'cust.nama as customer_nama',
-                    'pes.gudang_id as pesanan_gudang_id',
-                    'pes.divisi_id as pesanan_divisi_id',
-                    'pes.kode_pesanan',
-                    'pes.tanggal as pesanan_tanggal',
-                    'pes.created_at as pesanan_created_at'
-                );
-
-            if ($barangId) {
-                $prodDetailQuery->where('pd.produk_id', $barangId);
-            }
-
-            $prodDetails = $prodDetailQuery->get();
+            // 3. DINONAKTIFKAN: Tidak boleh membuat transfer_ck / DO-CK sintetis dari produksi_detail tanpa alokasi & approval WO yang sah.
+            $prodDetails = collect();
 
             foreach ($prodDetails as $pdet) {
                 // Jika pesanan_id kosong, coba cari dari work_order_detail
