@@ -1573,6 +1573,12 @@ class StokGudangController extends Controller
                     if ($kitchenDivId && $existingTxOutlet->divisi_tujuan_id != $kitchenDivId) {
                         $updatePayload['divisi_tujuan_id'] = $kitchenDivId;
                     }
+                    if ($existingTxOutlet->source_type === 'transfer_ck' && abs((float)$existingTxOutlet->qty - (float)$al->qty_alokasi) > 0.01) {
+                        $updatePayload['qty'] = (float)$al->qty_alokasi;
+                        if (!empty($al->total_hpp_alokasi) && (float)$al->total_hpp_alokasi > 0) {
+                            $updatePayload['total_harga'] = (float)$al->total_hpp_alokasi;
+                        }
+                    }
                     if ($isBsj) {
                         // Untuk BSJ, pastikan tanggal selalu sinkron dengan tanggal permintaan pesanan outlet
                         if ($existingTxOutlet->tanggal != $txDate) {
