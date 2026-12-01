@@ -1056,13 +1056,101 @@
                     btnSaveImageHpp.disabled = true;
                     btnSaveImageHpp.innerHTML = '<span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span> <span>Menyimpan...</span>';
 
-                    html2canvas(contentEl, {
+                    const produkNama = currentHppBarangNama || 'Produk';
+                    const tanggalText = document.getElementById('modalHppTimestamp')?.textContent?.trim() || '-';
+                    const statusText = document.getElementById('badgeResepStatus')?.textContent?.trim() || '';
+                    const outputBatch = document.getElementById('modalHppOutputBatch')?.textContent?.trim() || '-';
+                    const totalBatch = document.getElementById('modalHppTotalBatch')?.textContent?.trim() || '-';
+                    const hppPerUnit = document.getElementById('modalHppPerUnit')?.textContent?.trim() || '-';
+                    const totalBbbPerUnit = document.getElementById('modalHppTotalBbbPerUnit')?.textContent?.trim() || '-';
+                    const bbbSummary = document.getElementById('modalHppBbbSummary')?.textContent?.trim() || 'Rp 0';
+                    const btklSummary = document.getElementById('modalHppBtklSummary')?.textContent?.trim() || 'Rp 0';
+                    const bopSummary = document.getElementById('modalHppBopSummary')?.textContent?.trim() || 'Rp 0';
+                    const tableRowsHtml = document.getElementById('modalHppTableBody')?.innerHTML || '';
+
+                    const exportWrapper = document.createElement('div');
+                    exportWrapper.style.cssText = 'position: fixed; left: -9999px; top: 0; width: 860px; background: #ffffff; padding: 32px 36px; font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; color: #1e293b; z-index: -1;';
+                    exportWrapper.innerHTML = `
+                        <div style="display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #1e293b; padding-bottom: 16px; margin-bottom: 20px;">
+                            <div>
+                                <div style="font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #64748b; margin-bottom: 4px;">Lampiran Rincian HPP B2B</div>
+                                <div style="font-size: 20px; font-weight: 800; color: #0f172a; line-height: 1.3;">${produkNama}</div>
+                            </div>
+                            <div style="text-align: right;">
+                                <div style="font-size: 12px; color: #475569; margin-bottom: 4px;">Tanggal Hitung: <strong style="color: #0f172a;">${tanggalText}</strong></div>
+                                ${statusText ? `<span style="display: inline-block; font-size: 11px; font-weight: 600; color: #15803d; background: #dcfce7; border: 1px solid #bbf7d0; padding: 3px 10px; border-radius: 999px;">${statusText}</span>` : ''}
+                            </div>
+                        </div>
+
+                        <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-bottom: 24px;">
+                            <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 14px 16px; text-align: center;">
+                                <div style="font-size: 12px; font-weight: 600; color: #64748b; margin-bottom: 6px;">Output Yield 1 Batch</div>
+                                <div style="font-size: 18px; font-weight: 700; color: #0f172a;">${outputBatch}</div>
+                            </div>
+                            <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 14px 16px; text-align: center;">
+                                <div style="font-size: 12px; font-weight: 600; color: #64748b; margin-bottom: 6px;">Total HPP 1 Batch</div>
+                                <div style="font-size: 18px; font-weight: 700; color: #334155;">${totalBatch}</div>
+                            </div>
+                            <div style="background: #eff6ff; border: 1.5px solid #3b82f6; border-radius: 10px; padding: 14px 16px; text-align: center;">
+                                <div style="font-size: 12px; font-weight: 700; color: #2563eb; margin-bottom: 6px;">HPP Satuan (Cost / Unit)</div>
+                                <div style="font-size: 20px; font-weight: 800; color: #1d4ed8;">${hppPerUnit}</div>
+                            </div>
+                        </div>
+
+                        <div style="font-size: 14px; font-weight: 700; color: #0f172a; margin-bottom: 10px;">Rincian Bahan Baku &amp; Harga Referensi</div>
+                        <div style="border: 1px solid #cbd5e1; border-radius: 10px; overflow: hidden; margin-bottom: 20px;">
+                            <table style="width: 100%; border-collapse: collapse; font-size: 12.5px;">
+                                <thead>
+                                    <tr style="background: #5c4033; color: #ffffff;">
+                                        <th style="padding: 10px 12px; text-align: center; width: 5%;">#</th>
+                                        <th style="padding: 10px 12px; text-align: left;">Nama Bahan</th>
+                                        <th style="padding: 10px 12px; text-align: right; width: 15%;">Qty 1 Batch</th>
+                                        <th style="padding: 10px 12px; text-align: right; width: 15%;">Qty / Satuan</th>
+                                        <th style="padding: 10px 12px; text-align: right; width: 18%;">Harga Satuan</th>
+                                        <th style="padding: 10px 12px; text-align: right; width: 18%;">Biaya / Satuan</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    ${tableRowsHtml}
+                                </tbody>
+                                <tfoot>
+                                    <tr style="background: #f8fafc; border-top: 2px solid #cbd5e1; font-weight: 700;">
+                                        <td colspan="5" style="padding: 10px 12px; text-align: right; color: #334155;">Total Biaya Bahan Baku (BBB) / Satuan:</td>
+                                        <td style="padding: 10px 12px; text-align: right; color: #1d4ed8;">${totalBbbPerUnit}</td>
+                                    </tr>
+                                </tfoot>
+                            </table>
+                        </div>
+
+                        <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 14px 16px; text-align: center; margin-bottom: 14px;">
+                            <div>
+                                <div style="font-size: 12px; color: #64748b; margin-bottom: 4px;">Biaya Bahan Baku (BBB)</div>
+                                <div style="font-size: 15px; font-weight: 700; color: #0f172a;">${bbbSummary}</div>
+                            </div>
+                            <div style="border-left: 1px solid #e2e8f0; border-right: 1px solid #e2e8f0;">
+                                <div style="font-size: 12px; color: #64748b; margin-bottom: 4px;">BTKL (20%)</div>
+                                <div style="font-size: 15px; font-weight: 700; color: #0f172a;">${btklSummary}</div>
+                            </div>
+                            <div>
+                                <div style="font-size: 12px; color: #64748b; margin-bottom: 4px;">BOP (10%)</div>
+                                <div style="font-size: 15px; font-weight: 700; color: #0f172a;">${bopSummary}</div>
+                            </div>
+                        </div>
+
+                        <div style="font-size: 11px; color: #64748b; font-style: italic;">
+                            * HPP otomatis mengalkulasi biaya bahan baku FIFO riil + 30% konversi (BTKL 20% &amp; BOP 10%).
+                        </div>
+                    `;
+
+                    document.body.appendChild(exportWrapper);
+
+                    html2canvas(exportWrapper, {
                         scale: 2,
                         useCORS: true,
                         backgroundColor: '#ffffff',
                         logging: false
                     }).then(canvas => {
-                        const safeName = (currentHppBarangNama || 'Produk').replace(/[^a-zA-Z0-9_-]/g, '_');
+                        const safeName = produkNama.replace(/[^a-zA-Z0-9_-]/g, '_');
                         const tanggal = document.getElementById('inputTanggalHppRef')?.value || new Date().toISOString().slice(0, 10);
                         const link = document.createElement('a');
                         link.download = `HPP_B2B_${safeName}_${tanggal}.png`;
@@ -1072,6 +1160,9 @@
                         console.error('Gagal menyimpan gambar HPP:', err);
                         alert('Gagal menyimpan gambar: ' + err.message);
                     }).finally(() => {
+                        if (exportWrapper.parentNode) {
+                            exportWrapper.parentNode.removeChild(exportWrapper);
+                        }
                         btnSaveImageHpp.disabled = false;
                         btnSaveImageHpp.innerHTML = originalHtml;
                     });
