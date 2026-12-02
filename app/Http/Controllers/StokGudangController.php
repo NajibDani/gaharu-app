@@ -4000,16 +4000,18 @@ class StokGudangController extends Controller
                     $outletGudangId = $tx->gudang_tujuan_id ?: $tx->gudang_asal_id;
                     $outletDivisiId = $tx->divisi_tujuan_id ?: $tx->divisi_asal_id;
 
-                    DB::table('deleted_ck_transfers')->insert([
-                        'produksi_id' => $prodId,
-                        'pesanan_id'  => $pesananId,
-                        'barang_id'   => $targetBarangId,
-                        'gudang_id'   => $outletGudangId ?: 5,
-                        'divisi_id'   => $outletDivisiId,
-                        'deleted_by'  => auth()->id(),
-                        'created_at'  => now(),
-                        'updated_at'  => now(),
-                    ]);
+                    if (\Illuminate\Support\Facades\Schema::hasTable('deleted_ck_transfers')) {
+                        DB::table('deleted_ck_transfers')->insert([
+                            'produksi_id' => $prodId,
+                            'pesanan_id'  => $pesananId,
+                            'barang_id'   => $targetBarangId,
+                            'gudang_id'   => $outletGudangId ?: 5,
+                            'divisi_id'   => $outletDivisiId,
+                            'deleted_by'  => auth()->id(),
+                            'created_at'  => now(),
+                            'updated_at'  => now(),
+                        ]);
+                    }
 
                     // Hapus batch TRANSFER-CK terkait di gudang outlet
                     $batchesToDelete = collect();
