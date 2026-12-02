@@ -1358,7 +1358,8 @@ class StokGudangController extends Controller
             }
 
             // Jika user menekan Refresh Data Mutasi, bersihkan transfer_ck yang berasal dari pesanan customer Central Kitchen & duplikatnya
-            if ($request->boolean('refresh')) {
+            if (request()->boolean('refresh')) {
+                $gudangId = request('gudang_id');
                 $ckErrRows = DB::table('transaksi_stok as ts')
                     ->join('produksi as p', 'ts.source_id', '=', 'p.id')
                     ->join('pesanan as pes', 'p.pesanan_id', '=', 'pes.id')
