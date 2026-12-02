@@ -269,10 +269,23 @@ class BsjTransferSyncService
         $query = DB::table('alokasi_produksi_pesanan as app')
             ->join('produksi as p', 'p.id', '=', 'app.produksi_id')
             ->join('pesanan as pes', 'pes.id', '=', 'app.pesanan_id')
+            ->join('pesanan_detail as pd', function ($j) {
+                $j->on('pd.pesanan_id', '=', 'app.pesanan_id')
+                  ->on('pd.produk_id', '=', 'app.produk_id');
+            })
             ->leftJoin('customers as c', 'c.id', '=', 'pes.customer_id')
             ->join('master_barang as mb', 'mb.id', '=', 'app.produk_id')
             ->whereRaw("LOWER(COALESCE(p.status_produksi, '')) = 'selesai'")
-            ->where('app.qty_alokasi', '>', 0);
+            ->where('app.qty_alokasi', '>', 0)
+            ->where('pd.qty', '>', 0)
+            ->whereExists(function ($sq) {
+                $sq->select(DB::raw(1))
+                   ->from('work_order_detail as wod')
+                   ->join('work_order as wo', 'wo.id', '=', 'wod.work_order_id')
+                   ->whereColumn('wod.pesanan_id', 'app.pesanan_id')
+                   ->whereColumn('wod.produk_id', 'app.produk_id')
+                   ->whereRaw("LOWER(COALESCE(wo.status_wo, '')) = 'selesai'");
+            });
 
         if ($barangId) {
             $query->where('app.produk_id', $barangId);
@@ -289,6 +302,7 @@ class BsjTransferSyncService
             'app.qty_alokasi',
             'app.hpp_per_unit',
             'app.total_hpp_alokasi',
+            'pd.qty as pesanan_detail_qty',
             'p.kode_produksi',
             'p.tanggal_selesai',
             'p.tanggal_mulai',
@@ -303,11 +317,68 @@ class BsjTransferSyncService
             'mb.kode_barang',
             'mb.nama as barang_nama',
             'mb.is_bahan_setengah_jadi'
-        )->orderBy('app.id')->get();
+        )->orderBy('app.produksi_id')->orderBy('app.id')->get();
+
+        // Deteksi & cegah batch produksi ganda (double/triple click Input & Approve untuk pesanan_id + produk_id yang sama)
+        $woCapMap = [];
+        $pesananIds = $rows->pluck('pesanan_id')->unique()->values()->toArray();
+        if (!empty($pesananIds)) {
+            $woCaps = DB::table('work_order_detail as wod')
+                ->join('work_order as wo', 'wo.id', '=', 'wod.work_order_id')
+                ->whereIn('wod.pesanan_id', $pesananIds)
+                ->whereRaw("LOWER(COALESCE(wo.status_wo, '')) = 'selesai'")
+                ->select('wod.pesanan_id', 'wod.produk_id', DB::raw('SUM(wod.qty_rencana) as wo_qty'))
+                ->groupBy('wod.pesanan_id', 'wod.produk_id')
+                ->get();
+            foreach ($woCaps as $wc) {
+                $woCapMap["{$wc->pesanan_id}:{$wc->produk_id}"] = (float) $wc->wo_qty;
+            }
+        }
+
+        // Deduplikasi alokasi per (pesanan_id, produk_id):
+        // Jika beberapa produksi_id berbeda memiliki qty_alokasi identik atau totalnya melebihi qty WO/pesanan,
+        // hanya ambil alokasi sah pertama (batch terawal) hingga batas qty WO/pesanan.
+        $filteredRows = [];
+        $groupedByOrderItem = $rows->groupBy(fn($r) => "{$r->pesanan_id}:{$r->produk_id}");
+        foreach ($groupedByOrderItem as $oiKey => $group) {
+            if ($group->count() === 1) {
+                $filteredRows[] = $group->first();
+                continue;
+            }
+
+            $woCap = $woCapMap[$oiKey] ?? 0.0;
+            $pdCap = (float) $group->first()->pesanan_detail_qty;
+            $maxAllowed = $woCap > 0 ? $woCap : $pdCap;
+
+            // Cek jika ini kasus double/triple-click: semua baris punya qty_alokasi identik dan total > maxAllowed
+            $uniqueQtys = $group->map(fn($r) => round((float) $r->qty_alokasi, 2))->unique();
+            $totalAlloc = (float) $group->sum('qty_alokasi');
+
+            if ($uniqueQtys->count() === 1 && $maxAllowed > 0 && $totalAlloc > ($maxAllowed + 0.01)) {
+                // Ambil hanya 1 batch (pertama) karena sisanya adalah duplikat klik ganda
+                $filteredRows[] = $group->first();
+                continue;
+            }
+
+            // Untuk kasus parsial bertahap yang sah, batasi agar akumulasi tidak melebihi qty approval WO
+            $acc = 0.0;
+            foreach ($group as $item) {
+                $q = (float) $item->qty_alokasi;
+                if ($maxAllowed > 0 && ($acc + 0.01) >= $maxAllowed) {
+                    break;
+                }
+                if ($maxAllowed > 0 && ($acc + $q) > ($maxAllowed + 0.01)) {
+                    // Jika item melebihi sisa kuota, abaikan bila sama dengan item sebelumnya (duplikat)
+                    continue;
+                }
+                $filteredRows[] = $item;
+                $acc += $q;
+            }
+        }
 
         $expected = [];
 
-        foreach ($rows as $row) {
+        foreach ($filteredRows as $row) {
             $target = $this->resolveTargetForOrder(
                 $row->customer_nama,
                 $row->pesanan_gudang_id,
@@ -635,11 +706,12 @@ class BsjTransferSyncService
                 $qtyDiff = abs((float) $row->qty - (float) $exp['qty']);
                 $hppDiff = abs((float) $row->total_harga - (float) $exp['total_harga']);
                 $asalDiff = (int) $row->gudang_asal_id !== (int) $exp['gudang_asal_id'];
+                $dateDiff = substr((string) $row->tanggal, 0, 10) !== substr((string) $exp['tanggal'], 0, 10);
 
-                if ($qtyDiff > 0.01 || ($exp['total_harga'] > 0 && $hppDiff > 1.0) || $asalDiff) {
+                if ($qtyDiff > 0.01 || ($exp['total_harga'] > 0 && $hppDiff > 1.0) || $asalDiff || $dateDiff) {
                     $rowsToUpdate[] = [
                         'id'               => (int) $row->id,
-                        'status'           => 'ANOMALI-QTY-BUKAN-APPROVAL',
+                        'status'           => $qtyDiff > 0.01 ? 'ANOMALI-QTY-BUKAN-APPROVAL' : ($dateDiff ? 'ANOMALI-BACKDATE' : 'ANOMALI-HPP-ASAL'),
                         'source_id'        => (int) $row->source_id,
                         'kode_produksi'    => $exp['kode_produksi'],
                         'barang_id'        => (int) $row->barang_id,
@@ -787,11 +859,12 @@ class BsjTransferSyncService
                     $affectedBarangIds[$del['barang_id']] = true;
                 }
 
-                // 5c. Update mismatched qty / total_harga / gudang_asal_id rows
+                // 5c. Update mismatched qty / total_harga / gudang_asal_id / backdated tanggal rows
                 foreach ($rowsToUpdate as $upd) {
                     $payload = [
                         'gudang_asal_id' => $upd['gudang_asal_id'],
                         'qty'            => $upd['new_qty'],
+                        'tanggal'        => $upd['new_tanggal'],
                     ];
                     if ($upd['new_total_harga'] > 0) {
                         $payload['total_harga'] = $upd['new_total_harga'];
@@ -1111,5 +1184,107 @@ class BsjTransferSyncService
         }
 
         return $report;
+    }
+
+    /**
+     * Inspektor mendalam (read-only) untuk melacak asal-usul satu kode produksi (misal PRD-CK-BATCH-20261129-D15CCB)
+     * beserta alokasi, pesanan, customer, WO, pengiriman, dan mutasi transaksi_stok terkait.
+     */
+    public function inspectProduksiBatch(string $keyword): array
+    {
+        $kw = trim($keyword);
+        if ($kw === '') {
+            return [];
+        }
+
+        $ctx = $this->resolveWarehouseContext();
+
+        $prods = DB::table('produksi as p')
+            ->leftJoin('pesanan as pes', 'pes.id', '=', 'p.pesanan_id')
+            ->leftJoin('customers as c', 'c.id', '=', 'pes.customer_id')
+            ->leftJoin('master_gudang as mg_h', 'mg_h.id', '=', 'p.gudang_hasil_id')
+            ->where('p.kode_produksi', 'like', '%' . $kw . '%')
+            ->select(
+                'p.*',
+                'mg_h.nama as gudang_hasil_nama',
+                'pes.kode_pesanan as main_kode_pesanan',
+                'pes.tipe_pesanan as main_tipe_pesanan',
+                'pes.gudang_id as main_pesanan_gudang_id',
+                'pes.divisi_id as main_pesanan_divisi_id',
+                'c.nama as main_customer_nama'
+            )
+            ->orderBy('p.id')
+            ->limit(20)
+            ->get();
+
+        $results = [];
+        foreach ($prods as $p) {
+            $alokasis = DB::table('alokasi_produksi_pesanan as app')
+                ->join('master_barang as mb', 'mb.id', '=', 'app.produk_id')
+                ->leftJoin('pesanan as pes', 'pes.id', '=', 'app.pesanan_id')
+                ->leftJoin('customers as c', 'c.id', '=', 'pes.customer_id')
+                ->leftJoin('pesanan_detail as pd', function ($j) {
+                    $j->on('pd.pesanan_id', '=', 'app.pesanan_id')->on('pd.produk_id', '=', 'app.produk_id');
+                })
+                ->where('app.produksi_id', $p->id)
+                ->select(
+                    'app.*',
+                    'mb.kode_barang',
+                    'mb.nama as barang_nama',
+                    'pes.kode_pesanan',
+                    'pes.tipe_pesanan',
+                    'pes.status_pesanan',
+                    'pes.tanggal as pesanan_tanggal',
+                    'pes.gudang_id as pesanan_gudang_id',
+                    'pes.divisi_id as pesanan_divisi_id',
+                    'c.nama as customer_nama',
+                    'pd.qty as pesanan_detail_qty'
+                )
+                ->get()
+                ->map(function ($a) use ($ctx) {
+                    $t = $this->resolveTargetForOrder($a->customer_nama, $a->pesanan_gudang_id, $a->pesanan_divisi_id, $a->produk_id, $ctx);
+                    $wos = DB::table('work_order_detail as wod')
+                        ->join('work_order as wo', 'wo.id', '=', 'wod.work_order_id')
+                        ->where('wod.pesanan_id', $a->pesanan_id)
+                        ->where('wod.produk_id', $a->produk_id)
+                        ->select('wo.kode_wo', 'wo.status_wo', 'wod.qty_rencana')
+                        ->get();
+                    $pengirimans = DB::table('pengiriman')
+                        ->where('pesanan_id', $a->pesanan_id)
+                        ->select('no_pengiriman', 'status_pengiriman', 'kurir', 'tanggal_pengiriman')
+                        ->get();
+
+                    $a->resolved_target = $t;
+                    $a->work_orders = $wos;
+                    $a->pengirimans = $pengirimans;
+                    return $a;
+                });
+
+            $txs = DB::table('transaksi_stok as ts')
+                ->join('master_barang as mb', 'mb.id', '=', 'ts.barang_id')
+                ->leftJoin('master_gudang as mg_a', 'mg_a.id', '=', 'ts.gudang_asal_id')
+                ->leftJoin('master_gudang as mg_t', 'mg_t.id', '=', 'ts.gudang_tujuan_id')
+                ->leftJoin('gudang_divisi as gd_t', 'gd_t.id', '=', 'ts.divisi_tujuan_id')
+                ->where('ts.source_type', 'transfer_ck')
+                ->where('ts.source_id', $p->id)
+                ->select(
+                    'ts.*',
+                    'mb.kode_barang',
+                    'mb.nama as barang_nama',
+                    'mg_a.nama as gudang_asal_nama',
+                    'mg_t.nama as gudang_tujuan_nama',
+                    'gd_t.nama as divisi_tujuan_nama'
+                )
+                ->orderBy('ts.id')
+                ->get();
+
+            $results[] = [
+                'produksi' => $p,
+                'alokasis' => $alokasis,
+                'txs'      => $txs,
+            ];
+        }
+
+        return $results;
     }
 }

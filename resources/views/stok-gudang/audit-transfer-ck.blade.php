@@ -56,15 +56,119 @@
                             @endforeach
                         </select>
                     </div>
-                    <div class="col-md-3 d-flex gap-2">
-                        <button type="submit" class="btn btn-primary btn-sm fw-semibold flex-grow-1">
-                            <i class="bi bi-search me-1"></i> Jalankan Audit Dry-Run
+                    <div class="col-md-2">
+                        <label class="form-label fw-semibold small text-secondary">Inspeksi Kode Produksi</label>
+                        <input type="text" name="inspect_kode" value="{{ $inspectKode ?? '' }}" class="form-control form-control-sm" placeholder="mis. D15CCB">
+                    </div>
+                    <div class="col-md-12 col-lg-12 d-flex gap-2 mt-2">
+                        <button type="submit" class="btn btn-primary btn-sm fw-semibold px-4">
+                            <i class="bi bi-search me-1"></i> Jalankan Audit Dry-Run / Inspeksi
                         </button>
                         <a href="{{ route('stok-gudang.buku-pembantu.audit-transfer-ck') }}" class="btn btn-outline-secondary btn-sm">Reset</a>
                     </div>
                 </form>
             </div>
         </div>
+
+        @if(!empty($inspectKode))
+        <div class="card border-primary shadow-sm mb-4 rounded-3">
+            <div class="card-header bg-primary bg-opacity-10 text-primary fw-bold">
+                <i class="bi bi-bug me-1"></i> Hasil Inspeksi Mendalam Kode Produksi: <code>{{ $inspectKode }}</code> ({{ count($inspectionResults ?? []) }} batch ditemukan)
+            </div>
+            <div class="card-body">
+                @forelse($inspectionResults ?? [] as $ins)
+                    @php $p = $ins['produksi']; @endphp
+                    <div class="border rounded p-3 mb-3 bg-light">
+                        <div class="fw-bold mb-2">
+                            Produksi #{{ $p->id }}: <code>{{ $p->kode_produksi }}</code>
+                            | Status: <span class="badge bg-dark">{{ $p->status_produksi }}</span>
+                            | Gudang Hasil: [{{ $p->gudang_hasil_id }}] {{ $p->gudang_hasil_nama ?? '-' }}
+                            | Mulai: {{ $p->tanggal_mulai }} | Selesai: {{ $p->tanggal_selesai ?? '-' }}
+                            | Pesanan Utama: #{{ $p->pesanan_id ?? 'NULL' }} ({{ $p->main_kode_pesanan ?? '-' }} / {{ $p->main_customer_nama ?? '-' }})
+                        </div>
+                        <div class="small fw-semibold text-secondary mb-1">Alokasi Produksi Pesanan ({{ count($ins['alokasis']) }}):</div>
+                        <div class="table-responsive mb-2">
+                            <table class="table table-sm table-bordered bg-white mb-0" style="font-size: 12px;">
+                                <thead class="table-light">
+                                    <tr>
+                                        <th>Barang</th>
+                                        <th>Pesanan / Customer</th>
+                                        <th>Tipe / Status Pesanan</th>
+                                        <th>Gudang/Divisi Pesanan</th>
+                                        <th>Resolusi Tujuan</th>
+                                        <th class="text-end">Qty Alokasi</th>
+                                        <th class="text-end">Qty Pesanan Detail</th>
+                                        <th>WO &amp; Pengiriman</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    @forelse($ins['alokasis'] as $a)
+                                        <tr>
+                                            <td>{{ $a->kode_barang }} - {{ $a->barang_nama }}</td>
+                                            <td>#{{ $a->pesanan_id }} ({{ $a->kode_pesanan }})<br><strong>{{ $a->customer_nama ?? '-' }}</strong></td>
+                                            <td>{{ $a->tipe_pesanan ?? '-' }} / {{ $a->status_pesanan ?? '-' }}</td>
+                                            <td>G:{{ $a->pesanan_gudang_id ?? 'NULL' }} / D:{{ $a->pesanan_divisi_id ?? 'NULL' }}</td>
+                                            <td>
+                                                <span class="badge {{ $a->resolved_target['is_outlet'] ? 'bg-success' : 'bg-secondary' }}">
+                                                    {{ $a->resolved_target['reason'] }}
+                                                </span>
+                                                G:{{ $a->resolved_target['gudang_id'] ?? 'NULL' }} / D:{{ $a->resolved_target['divisi_id'] ?? 'NULL' }}
+                                            </td>
+                                            <td class="text-end fw-bold">{{ number_format($a->qty_alokasi, 2, ',', '.') }}</td>
+                                            <td class="text-end">{{ $a->pesanan_detail_qty !== null ? number_format($a->pesanan_detail_qty, 2, ',', '.') : 'TIDAK ADA' }}</td>
+                                            <td>
+                                                @foreach($a->work_orders as $wo)
+                                                    <div>WO: {{ $wo->kode_wo }} ({{ $wo->status_wo }}, rcn={{ $wo->qty_rencana }})</div>
+                                                @endforeach
+                                                @foreach($a->pengirimans as $pg)
+                                                    <div>DO: {{ $pg->no_pengiriman }} ({{ $pg->status_pengiriman }}, {{ $pg->kurir }})</div>
+                                                @endforeach
+                                            </td>
+                                        </tr>
+                                    @empty
+                                        <tr><td colspan="8" class="text-center text-muted">Tidak ada record alokasi_produksi_pesanan.</td></tr>
+                                    @endforelse
+                                </tbody>
+                            </table>
+                        </div>
+                        <div class="small fw-semibold text-secondary mb-1">Mutasi transaksi_stok (transfer_ck) untuk Produksi #{{ $p->id }} ({{ count($ins['txs']) }}):</div>
+                        <div class="table-responsive">
+                            <table class="table table-sm table-bordered bg-white mb-0" style="font-size: 12px;">
+                                <thead class="table-light">
+                                    <tr>
+                                        <th>Tx ID</th>
+                                        <th>Tipe</th>
+                                        <th>Tanggal</th>
+                                        <th>Barang</th>
+                                        <th>Asal &rarr; Tujuan</th>
+                                        <th class="text-end">Qty</th>
+                                        <th class="text-end">Total Harga</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    @forelse($ins['txs'] as $tx)
+                                        <tr>
+                                            <td>#{{ $tx->id }}</td>
+                                            <td>{{ $tx->tipe }}</td>
+                                            <td>{{ $tx->tanggal }}</td>
+                                            <td>{{ $tx->kode_barang }} - {{ $tx->barang_nama }}</td>
+                                            <td>[{{ $tx->gudang_asal_id }}] {{ $tx->gudang_asal_nama }} &rarr; [{{ $tx->gudang_tujuan_id }}] {{ $tx->gudang_tujuan_nama }} / [{{ $tx->divisi_tujuan_id ?? 'NULL' }}] {{ $tx->divisi_tujuan_nama ?? 'NULL' }}</td>
+                                            <td class="text-end fw-bold">{{ number_format($tx->qty, 2, ',', '.') }}</td>
+                                            <td class="text-end">{{ number_format($tx->total_harga, 2, ',', '.') }}</td>
+                                        </tr>
+                                    @empty
+                                        <tr><td colspan="7" class="text-center text-muted">Tidak ada mutasi transfer_ck.</td></tr>
+                                    @endforelse
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                @empty
+                    <div class="text-muted">Kode produksi <code>{{ $inspectKode }}</code> tidak ditemukan pada tabel <code>produksi</code>.</div>
+                @endforelse
+            </div>
+        </div>
+        @endif
 
         <!-- SUMMARY CARDS -->
         @php $sum = $report['summary']; @endphp

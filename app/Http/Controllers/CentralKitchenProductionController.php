@@ -1258,9 +1258,17 @@ class CentralKitchenProductionController extends Controller
 
         DB::beginTransaction();
         try {
-            $workOrders = WorkOrder::with('details.produk')->whereIn('id', $woIds)->get();
+            $workOrders = WorkOrder::with('details.produk')->whereIn('id', $woIds)->lockForUpdate()->get();
             if ($workOrders->isEmpty()) {
                 throw new \Exception('Work Order Central Kitchen yang dipilih tidak ditemukan.');
+            }
+
+            $isDraft = ($request->input('action') === 'draft');
+            if (!$isDraft) {
+                $alreadyDoneWo = $workOrders->first(fn($wo) => strtolower($wo->status_wo ?? '') === 'selesai');
+                if ($alreadyDoneWo) {
+                    throw new \Exception("Work Order {$alreadyDoneWo->kode_wo} sudah berstatus Selesai dan tidak dapat di-approve ulang (mencegah batch produksi ganda).");
+                }
             }
 
             $pesananIdUtama = $workOrders->pluck('details')->flatten()->pluck('pesanan_id')->filter()->first();
@@ -1283,8 +1291,6 @@ class CentralKitchenProductionController extends Controller
             if (!$hasValidQty) {
                 throw new \Exception('Harap masukkan minimal 1 produk dengan Qty hasil lebih dari 0.');
             }
-
-            $isDraft = ($request->input('action') === 'draft');
 
             if ($isDraft) {
                 // SIMPAN DRAFT PERUBAHAN QTY (Dapat disimpan tanpa formulasi resep / bahan baku)

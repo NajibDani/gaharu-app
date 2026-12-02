@@ -541,9 +541,16 @@ class ProduksiController extends Controller
 
         DB::beginTransaction();
         try {
-            $workOrders = WorkOrder::with('details.produk')->whereIn('id', $woIds)->get();
+            $workOrders = WorkOrder::with('details.produk')->whereIn('id', $woIds)->lockForUpdate()->get();
             if ($workOrders->isEmpty()) {
                 throw new \Exception('Work Order yang dipilih tidak ditemukan.');
+            }
+
+            if ($request->input('action') !== 'draft') {
+                $alreadyDoneWo = $workOrders->first(fn($wo) => strtolower($wo->status_wo ?? '') === 'selesai');
+                if ($alreadyDoneWo) {
+                    throw new \Exception("Work Order {$alreadyDoneWo->kode_wo} sudah berstatus Selesai dan tidak dapat di-approve ulang (mencegah batch produksi ganda).");
+                }
             }
 
             $pesananIdUtama = $workOrders->pluck('details')->flatten()->pluck('pesanan_id')->filter()->first();

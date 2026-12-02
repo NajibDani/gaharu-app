@@ -3507,6 +3507,7 @@ class StokGudangController extends Controller
         $barangId = $request->filled('barang_id') ? (int) $request->barang_id : null;
         $gudangId = $request->filled('gudang_id') ? (int) $request->gudang_id : null;
         $divisiId = $request->filled('divisi_id') ? (int) $request->divisi_id : null;
+        $inspectKode = trim((string) $request->query('inspect_kode', ''));
 
         $service = app(\App\Services\BsjTransferSyncService::class);
         $report = $service->auditAndSync([
@@ -3518,6 +3519,8 @@ class StokGudangController extends Controller
             'ensure_unique_index' => false,
             'fix_pesanan_gudang'  => true,
         ]);
+
+        $inspectionResults = $inspectKode !== '' ? $service->inspectProduksiBatch($inspectKode) : [];
 
         $hasUniqueIndex = !empty(DB::select("SHOW INDEX FROM transaksi_stok WHERE Key_name = 'uq_transaksi_stok_transfer_ck'"));
         $gudangs = MasterGudang::orderBy('nama')->get();
@@ -3535,6 +3538,8 @@ class StokGudangController extends Controller
             'barangId',
             'gudangId',
             'divisiId',
+            'inspectKode',
+            'inspectionResults',
             'executionResult'
         ));
     }
