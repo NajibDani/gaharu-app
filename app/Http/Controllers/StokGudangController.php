@@ -1387,6 +1387,60 @@ class StokGudangController extends Controller
                     ];
                 }
 
+                // Hapus transfer_ck masuk tanpa sumber produksi Selesai / pengiriman sah atau beda gudang tujuan
+                $invalidRows = DB::table('transaksi_stok as ts')
+                    ->leftJoin('produksi as p', 'ts.source_id', '=', 'p.id')
+                    ->leftJoin('pesanan as pes', 'p.pesanan_id', '=', 'pes.id')
+                    ->leftJoin('pengiriman as peng', 'ts.source_id', '=', 'peng.id')
+                    ->where('ts.source_type', 'transfer_ck')
+                    ->where('ts.tipe', 'masuk')
+                    ->when($barangId, fn($q) => $q->where('ts.barang_id', $barangId))
+                    ->when($gudangId, fn($q) => $q->where('ts.gudang_tujuan_id', $gudangId))
+                    ->where(function ($q) {
+                        $q->where(function ($sub) {
+                            $sub->whereNull('p.id')->whereNull('peng.id');
+                        })->orWhere(function ($sub) {
+                            $sub->whereNotNull('p.id')->whereRaw("LOWER(COALESCE(p.status_produksi, '')) != 'selesai'");
+                        })->orWhere(function ($sub) {
+                            $sub->whereNotNull('pes.gudang_id')->whereColumn('pes.gudang_id', '!=', 'ts.gudang_tujuan_id');
+                        });
+                    })
+                    ->select('ts.id', 'ts.barang_id', 'ts.gudang_tujuan_id', 'ts.divisi_tujuan_id')
+                    ->get();
+
+                foreach ($invalidRows as $inv) {
+                    DB::table('transaksi_stok')->where('id', $inv->id)->delete();
+                    $affectedItems[] = [
+                        'barang_id' => $inv->barang_id,
+                        'gudang_id' => $inv->gudang_tujuan_id,
+                        'divisi_id' => $inv->divisi_tujuan_id,
+                    ];
+                }
+
+                // Sinkronkan qty transfer_ck masuk dengan qty_alokasi pada produksi Selesai
+                $mismatchRows = DB::table('transaksi_stok as ts')
+                    ->join('produksi as p', 'ts.source_id', '=', 'p.id')
+                    ->join('alokasi_produksi_pesanan as app', function ($j) {
+                        $j->on('app.produksi_id', '=', 'p.id')->on('app.produk_id', '=', 'ts.barang_id');
+                    })
+                    ->where('ts.source_type', 'transfer_ck')
+                    ->where('ts.tipe', 'masuk')
+                    ->whereRaw("LOWER(p.status_produksi) = 'selesai'")
+                    ->whereRaw('ABS(ts.qty - app.qty_alokasi) > 0.01')
+                    ->when($barangId, fn($q) => $q->where('ts.barang_id', $barangId))
+                    ->when($gudangId, fn($q) => $q->where('ts.gudang_tujuan_id', $gudangId))
+                    ->select('ts.id', 'ts.barang_id', 'ts.gudang_tujuan_id', 'ts.divisi_tujuan_id', 'app.qty_alokasi')
+                    ->get();
+
+                foreach ($mismatchRows as $mm) {
+                    DB::table('transaksi_stok')->where('id', $mm->id)->update(['qty' => $mm->qty_alokasi]);
+                    $affectedItems[] = [
+                        'barang_id' => $mm->barang_id,
+                        'gudang_id' => $mm->gudang_tujuan_id,
+                        'divisi_id' => $mm->divisi_tujuan_id,
+                    ];
+                }
+
                 $dupRows = DB::table('transaksi_stok')
                     ->where('source_type', 'transfer_ck')
                     ->where('tipe', 'masuk')
