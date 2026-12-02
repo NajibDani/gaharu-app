@@ -31,9 +31,11 @@ class FixTransferCkAnomalies extends Command
             }
         }
 
-        // 2. Identifikasi transfer_ck masuk tanpa sumber produksi Selesai / pengiriman Selesai
+        // 2. Identifikasi transfer_ck masuk tanpa sumber produksi Selesai / pengiriman Selesai, atau tujuan sebenarnya Central Kitchen / gudang lain
         $orphans = DB::table('transaksi_stok as ts')
             ->leftJoin('produksi as p', 'ts.source_id', '=', 'p.id')
+            ->leftJoin('pesanan as pes', 'p.pesanan_id', '=', 'pes.id')
+            ->leftJoin('customers as c', 'pes.customer_id', '=', 'c.id')
             ->leftJoin('pengiriman as peng', 'ts.source_id', '=', 'peng.id')
             ->where('ts.source_type', 'transfer_ck')
             ->where('ts.tipe', 'masuk')
@@ -42,6 +44,10 @@ class FixTransferCkAnomalies extends Command
                     $sub->whereNull('p.id')->whereNull('peng.id');
                 })->orWhere(function ($sub) {
                     $sub->whereNotNull('p.id')->whereRaw("LOWER(COALESCE(p.status_produksi, '')) != 'selesai'");
+                })->orWhere(function ($sub) {
+                    $sub->whereNotNull('c.id')->whereRaw("LOWER(c.nama) LIKE '%central kitchen%'");
+                })->orWhere(function ($sub) {
+                    $sub->whereNotNull('pes.gudang_id')->whereColumn('pes.gudang_id', '!=', 'ts.gudang_tujuan_id');
                 });
             })
             ->select('ts.id', 'ts.barang_id', 'ts.gudang_tujuan_id', 'ts.divisi_tujuan_id', 'ts.qty', 'ts.source_id')
