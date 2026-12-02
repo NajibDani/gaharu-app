@@ -430,19 +430,15 @@ class PesananController extends Controller
         try {
             $customer = Customer::findOrFail($request->customer_id);
             $custNama = strtolower($customer->nama);
-            
-            // Tentukan gudang outlet tujuan jika ada
-            $gudangOutlet = null;
-            if (str_contains($custNama, 'kejingga')) {
-                $gudangOutlet = \App\Models\MasterGudang::where('nama', 'like', '%KeJingga%')
-                    ->orWhere('nama', 'like', '%Kejingga%')->first();
-            } elseif (str_contains($custNama, 'gaharu')) {
-                $gudangOutlet = \App\Models\MasterGudang::where('nama', 'like', '%Gaharu%')
-                    ->where('kategori', 'Operasional')->first();
-            } else {
-                $gudangOutlet = \App\Models\MasterGudang::where('kategori', 'Operasional')->first();
-            }
-            $gudangId = $gudangOutlet ? $gudangOutlet->id : null;
+
+            // Tentukan gudang & divisi tujuan secara ketat (tanpa fallback ke Outlet Gaharu untuk Cold/Central Kitchen atau eksternal)
+            $target = app(\App\Services\BsjTransferSyncService::class)->resolveTargetForOrder(
+                $customer->nama,
+                null,
+                $request->divisi_id
+            );
+            $gudangId = $target['gudang_id'];
+            $resolvedDivisiId = $target['divisi_id'];
 
             // Aturan Pembayaran: Outlet Gaharu internal default 'Lunas', Outlet KeJingga & Konsumen Luar/Cold Kitchen default 'Belum Bayar'
             $isInternalGaharu = str_contains($custNama, 'gaharu') && !str_contains($custNama, 'luar');
@@ -516,7 +512,7 @@ class PesananController extends Controller
                 'kode_pesanan'      => $kodePesanan,
                 'tipe_pesanan'      => 'b2b',
                 'customer_id'       => $request->customer_id,
-                'divisi_id'         => $request->divisi_id ?: null,
+                'divisi_id'         => $resolvedDivisiId,
                 'tanggal'           => $request->tanggal,
                 'estimasi_kirim'    => $estimasiKirim,
                 'estimasi_produksi' => $request->estimasi_produksi ?? null,
@@ -770,19 +766,12 @@ class PesananController extends Controller
         DB::beginTransaction();
         try {
             $customer = Customer::findOrFail($request->customer_id);
-            $custNama = strtolower($customer->nama);
-            
-            $gudangOutlet = null;
-            if (str_contains($custNama, 'kejingga')) {
-                $gudangOutlet = \App\Models\MasterGudang::where('nama', 'like', '%KeJingga%')
-                    ->orWhere('nama', 'like', '%Kejingga%')->first();
-            } elseif (str_contains($custNama, 'gaharu')) {
-                $gudangOutlet = \App\Models\MasterGudang::where('nama', 'like', '%Gaharu%')
-                    ->where('kategori', 'Operasional')->first();
-            } else {
-                $gudangOutlet = \App\Models\MasterGudang::where('kategori', 'Operasional')->first();
-            }
-            $gudangId = $gudangOutlet ? $gudangOutlet->id : $pesanan->gudang_id;
+            $target = app(\App\Services\BsjTransferSyncService::class)->resolveTargetForOrder(
+                $customer->nama,
+                null,
+                $request->divisi_id ?? $pesanan->divisi_id
+            );
+            $gudangId = $target['gudang_id'];
 
             $orderModes = $request->input('order_mode', []);
             $subtotalDpp = 0;

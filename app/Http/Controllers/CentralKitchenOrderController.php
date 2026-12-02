@@ -389,36 +389,19 @@ class CentralKitchenOrderController extends Controller
         try {
             $kode = 'CKO-' . date('Ymd') . '-' . strtoupper(bin2hex(random_bytes(3)));
 
-            // Tentukan gudang OUTLET TUJUAN berdasarkan customer pemesan
+            // Tentukan gudang & divisi tujuan secara ketat (tanpa fallback salah ke Outlet Gaharu untuk stok CK/Cold Kitchen)
             $customer = Customer::findOrFail($request->customer_id);
             $custNama = strtolower($customer->nama);
-            $gudangOutlet = null;
-
-            if (str_contains($custNama, 'kejingga')) {
-                $gudangOutlet = \App\Models\MasterGudang::where('nama', 'like', '%KeJingga%')
-                    ->orWhere('nama', 'like', '%Kejingga%')->first();
-            } elseif (str_contains($custNama, 'gaharu')) {
-                $gudangOutlet = \App\Models\MasterGudang::where('nama', 'like', '%Gaharu%')
-                    ->where('kategori', 'Operasional')->first();
-            } else {
-                $gudangOutlet = \App\Models\MasterGudang::where('kategori', 'Operasional')->first();
-            }
-            $gudangId = $gudangOutlet ? $gudangOutlet->id : null;
+            $target = app(\App\Services\BsjTransferSyncService::class)->resolveTargetForOrder(
+                $customer->nama,
+                null,
+                $request->divisi_id
+            );
+            $gudangId = $target['gudang_id'];
+            $targetDivisiId = $target['divisi_id'];
 
             $isKejingga = str_contains($custNama, 'kejingga');
             $statusBayar = 'Belum Bayar'; // Semua pesanan CK dimulai dari Belum Bayar, Lunas hanya setelah klik Bayar
-
-            $targetDivisiId = $request->divisi_id;
-            if ($gudangId) {
-                $divValid = DB::table('gudang_divisi')->where('id', $targetDivisiId)->where('gudang_id', $gudangId)->exists();
-                if (!$divValid) {
-                    $targetDivisiId = DB::table('gudang_divisi')
-                        ->where('gudang_id', $gudangId)
-                        ->where(function($q) {
-                            $q->where('nama', 'like', '%kitchen%')->orWhere('nama', 'like', '%dapur%');
-                        })->value('id') ?? DB::table('gudang_divisi')->where('gudang_id', $gudangId)->value('id');
-                }
-            }
 
             $pesanan = Pesanan::create([
                 'kode_pesanan'      => $request->kode_pesanan ?? $kode,
@@ -560,31 +543,13 @@ class CentralKitchenOrderController extends Controller
         DB::beginTransaction();
         try {
             $customer = Customer::findOrFail($request->customer_id);
-            $custNama = strtolower($customer->nama);
-            $gudangOutlet = null;
-
-            if (str_contains($custNama, 'kejingga')) {
-                $gudangOutlet = \App\Models\MasterGudang::where('nama', 'like', '%KeJingga%')
-                    ->orWhere('nama', 'like', '%Kejingga%')->first();
-            } elseif (str_contains($custNama, 'gaharu')) {
-                $gudangOutlet = \App\Models\MasterGudang::where('nama', 'like', '%Gaharu%')
-                    ->where('kategori', 'Operasional')->first();
-            } else {
-                $gudangOutlet = \App\Models\MasterGudang::where('kategori', 'Operasional')->first();
-            }
-            $gudangId = $gudangOutlet ? $gudangOutlet->id : $pesanan->gudang_id;
-
-            $targetDivisiId = $request->divisi_id ?? $pesanan->divisi_id;
-            if ($gudangId) {
-                $divValid = DB::table('gudang_divisi')->where('id', $targetDivisiId)->where('gudang_id', $gudangId)->exists();
-                if (!$divValid) {
-                    $targetDivisiId = DB::table('gudang_divisi')
-                        ->where('gudang_id', $gudangId)
-                        ->where(function($q) {
-                            $q->where('nama', 'like', '%kitchen%')->orWhere('nama', 'like', '%dapur%');
-                        })->value('id') ?? DB::table('gudang_divisi')->where('gudang_id', $gudangId)->value('id');
-                }
-            }
+            $target = app(\App\Services\BsjTransferSyncService::class)->resolveTargetForOrder(
+                $customer->nama,
+                null,
+                $request->divisi_id ?? $pesanan->divisi_id
+            );
+            $gudangId = $target['gudang_id'];
+            $targetDivisiId = $target['divisi_id'];
 
             $pesanan->update([
                 'customer_id'       => $request->customer_id,

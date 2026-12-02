@@ -943,6 +943,9 @@ class ProduksiController extends Controller
                 }
             }
 
+            // Sinkronisasi transfer hasil produksi Cold Kitchen ke outlet tujuan (hanya untuk pesanan outlet, bukan stok internal/eksternal)
+            app(\App\Services\BsjTransferSyncService::class)->syncSingleProduksi((int) $produksiId);
+
             DB::commit();
             $successMsg = $isOverrideStok
                 ? 'Hasil Produksi Batch B2B (' . count($workOrders) . ' WO) berhasil disimpan dan di-Approve dengan Override Stok Bahan! HPP dihitung menggunakan harga terakhir bahan baku.'
@@ -1362,6 +1365,20 @@ class ProduksiController extends Controller
                 $wo->update([
                     'catatan' => trim(($wo->catatan ? $wo->catatan . ' | ' : '') . '[Edit Qty Superadmin: ' . $request->alasan_edit . ']')
                 ]);
+            }
+
+            // Sinkronkan mutasi transfer_ck & stok outlet untuk semua produksi Cold Kitchen terkait jika WO berstatus Selesai
+            if ($isSelesai) {
+                $syncService = app(\App\Services\BsjTransferSyncService::class);
+                $affectedProdIdsForSync = collect();
+                if ($pesananIds->isNotEmpty()) {
+                    $affectedProdIdsForSync = $affectedProdIdsForSync
+                        ->merge(DB::table('alokasi_produksi_pesanan')->whereIn('pesanan_id', $pesananIds)->pluck('produksi_id'))
+                        ->merge(DB::table('produksi')->whereIn('pesanan_id', $pesananIds)->pluck('id'));
+                }
+                foreach ($affectedProdIdsForSync->filter()->unique() as $syncProdId) {
+                    $syncService->syncSingleProduksi((int) $syncProdId);
+                }
             }
 
             DB::commit();
@@ -2045,6 +2062,9 @@ class ProduksiController extends Controller
                     'tanggal_selesai' => now(),
                     'updated_at'      => now(),
                 ]);
+
+            // H. Sinkronisasi transfer hasil produksi Cold Kitchen ke outlet tujuan (hanya untuk pesanan outlet)
+            app(\App\Services\BsjTransferSyncService::class)->syncSingleProduksi((int) $produksi->id);
 
             DB::commit();
             return redirect()->route('produksi.index')->with('success', 'Produksi berhasil disetujui! Seluruh stok gudang, FIFO, HPP, dan status pesanan telah diperbarui.');

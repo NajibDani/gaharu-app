@@ -2223,6 +2223,20 @@ class CentralKitchenProductionController extends Controller
                 ]);
             }
 
+            // Sinkronkan mutasi transfer_ck & stok outlet untuk semua produksi terkait jika WO berstatus Selesai
+            if ($isSelesai) {
+                $syncService = app(\App\Services\BsjTransferSyncService::class);
+                $affectedProdIdsForSync = collect();
+                if ($pesananIds->isNotEmpty()) {
+                    $affectedProdIdsForSync = $affectedProdIdsForSync
+                        ->merge(DB::table('alokasi_produksi_pesanan')->whereIn('pesanan_id', $pesananIds)->pluck('produksi_id'))
+                        ->merge(DB::table('produksi')->whereIn('pesanan_id', $pesananIds)->pluck('id'));
+                }
+                foreach ($affectedProdIdsForSync->filter()->unique() as $syncProdId) {
+                    $syncService->syncSingleProduksi((int) $syncProdId);
+                }
+            }
+
             DB::commit();
             $redirectParams = [
                 'tab' => $request->input('tab', 'wo'),
@@ -2564,6 +2578,9 @@ class CentralKitchenProductionController extends Controller
                 'status_produksi' => 'Selesai',
                 'tanggal_selesai' => now(),
             ]);
+
+            // Sinkronisasi 1:1 mutasi transfer_ck setelah status_produksi sah menjadi Selesai
+            app(\App\Services\BsjTransferSyncService::class)->syncSingleProduksi((int) $produksi->id);
 
             DB::commit();
             return redirect()->route('ck-produksi.index')->with('success', 'Produksi Central Kitchen berhasil di-approve. HPP per unit berhasil dihitung dan barang otomatis masuk ke Divisi Kitchen outlet pemesan!');
@@ -2942,10 +2959,7 @@ class CentralKitchenProductionController extends Controller
                         StokGudangBatch::where('gudang_id', $txTrf->gudang_tujuan_id)
                             ->where('divisi_id', $txTrf->divisi_tujuan_id)
                             ->where('barang_id', $txTrf->barang_id)
-                            ->where(function($q) use ($prod) {
-                                $q->where('batch_number', 'like', "%{$prod->kode_produksi}%")
-                                  ->orWhere('batch_number', 'like', 'TRANSFER-CK-%');
-                            })
+                            ->where('batch_number', 'like', "%{$prod->kode_produksi}%")
                             ->delete();
 
                         StokGudang::reconcileStockSummary($txTrf->barang_id, $txTrf->gudang_tujuan_id, $txTrf->divisi_tujuan_id);
@@ -3255,281 +3269,42 @@ class CentralKitchenProductionController extends Controller
     }
 
     /**
-     * Resolusi gudang tujuan outlet dan divisi kitchen untuk pesanan
+     * Resolusi gudang tujuan outlet dan divisi kitchen untuk pesanan secara ketat.
+     * Pesanan untuk stok Central Kitchen / Cold Kitchen / eksternal SELALU mengembalikan [null, null].
      */
-    public function resolveTargetOutletAndDivisi($pesanan)
+    public function resolveTargetOutletAndDivisi($pesanan, $produkId = null)
     {
-        $gudangCk = MasterGudang::where('nama', 'like', '%Central Kitchen%')->first();
-        $gudangCkId = $gudangCk ? $gudangCk->id : 1;
-
-        $outletGudangId = null;
-
-        if ($pesanan) {
-            if ($pesanan->gudang_id && $pesanan->gudang_id != $gudangCkId) {
-                $outletGudangId = $pesanan->gudang_id;
-            }
-
-            if (!$outletGudangId) {
-                $custNama = strtolower($pesanan->customer_nama ?? ($pesanan->customer->nama ?? ''));
-                if (!$custNama && $pesanan->customer_id) {
-                    $custNama = strtolower(DB::table('customers')->where('id', $pesanan->customer_id)->value('nama') ?? '');
-                }
-
-                if (str_contains($custNama, 'kejingga') || str_contains($custNama, 'kj')) {
-                    $outletGudangId = MasterGudang::where(function($q) {
-                        $q->where('nama', 'like', '%KeJingga%')->orWhere('nama', 'like', '%Kejingga%');
-                    })->value('id') ?? 5;
-                } elseif (str_contains($custNama, 'gaharu')) {
-                    $outletGudangId = MasterGudang::where('nama', 'like', '%Gaharu%')
-                        ->where('kategori', 'Operasional')
-                        ->value('id') ?? MasterGudang::where('nama', 'like', '%Gaharu%')->value('id') ?? 3;
-                }
-            }
-        }
-
-        if (!$outletGudangId) {
+        $target = app(\App\Services\BsjTransferSyncService::class)->resolveTargetForPesanan($pesanan, $produkId);
+        if (!$target['is_outlet'] || !$target['gudang_id'] || !$target['divisi_id']) {
             return [null, null];
         }
 
-        // Cari ID divisi Kitchen pada gudang outlet
-        $kitchenDivId = null;
-        if (!empty($pesanan->divisi_id)) {
-            $validDiv = DB::table('gudang_divisi')->where('id', $pesanan->divisi_id)->where('gudang_id', $outletGudangId)->value('id');
-            if ($validDiv) $kitchenDivId = $validDiv;
-        }
-
-        if (!$kitchenDivId) {
-            $kitchenDivId = DB::table('gudang_divisi')
-                ->where('gudang_id', $outletGudangId)
-                ->where(function($q) {
-                    $q->where('nama', 'like', '%kitchen%')
-                      ->orWhere('nama', 'like', '%dapur%');
-                })
-                ->value('id');
-        }
-
-        if (!$kitchenDivId) {
-            $kitchenDivId = DB::table('gudang_divisi')->where('gudang_id', $outletGudangId)->value('id');
-        }
-
-        return [$outletGudangId, $kitchenDivId];
+        return [$target['gudang_id'], $target['divisi_id']];
     }
 
     /**
-     * Transfer otomatis bahan setengah jadi hasil produksi CK langsung ke Divisi Kitchen outlet
+     * Transfer otomatis hasil produksi yang sudah Approved (status_produksi = 'Selesai')
+     * secara idempotent 1:1 berdasarkan alokasi_produksi_pesanan ke gudang & divisi outlet tujuan.
      */
     public function transferBsjToOutletKitchen($produksiId, $kodeProduksi, $pesanan, $produkId, $qty, $hppPerUnit, $gudangCkId, $outletGudangId, $kitchenDivId, $txDate = null)
     {
-        $totalHpp = $qty * $hppPerUnit;
-        
-        // Khusus BSJ: Tanggal masuk ke buku pembantu outlet sesuai tanggal permintaan outlet
-        $isBsjItem = DB::table('master_barang')->where('id', $produkId)->value('is_bahan_setengah_jadi');
-        if ($isBsjItem && $pesanan && !empty($pesanan->tanggal)) {
-            $timePart = !empty($pesanan->created_at) ? date('H:i:s', strtotime($pesanan->created_at)) : '08:00:00';
-            $transactionDate = date('Y-m-d', strtotime($pesanan->tanggal)) . ' ' . $timePart;
-        } else {
-            $transactionDate = $txDate ?: now();
+        if (!$produksiId || !$outletGudangId || !$kitchenDivId || floatval($qty) <= 0) {
+            return;
         }
 
-        // 1. Cek apakah transaksi keluar & masuk untuk produksi ini sudah pernah dibuat sebelumnya
-        $existingTxKeluar = TransaksiStok::where('source_type', 'transfer_ck')
-            ->where('source_id', $produksiId)
-            ->where('tipe', 'keluar')
-            ->where('barang_id', $produkId)
-            ->first();
-
-        $existingTxMasuk = TransaksiStok::where('source_type', 'transfer_ck')
-            ->where('source_id', $produksiId)
-            ->where('tipe', 'masuk')
-            ->where('gudang_tujuan_id', $outletGudangId)
-            ->where('barang_id', $produkId)
-            ->first();
-
-        $oldQty = $existingTxMasuk ? floatval($existingTxMasuk->qty) : 0;
-        $qtyDiff = $qty - $oldQty;
-
-        // 2. Sesuaikan stok dan batch di Central Kitchen hanya untuk selisih (qtyDiff)
-        if ($qtyDiff > 0) {
-            $stokCk = StokGudang::where('gudang_id', $gudangCkId)->where('barang_id', $produkId)->first();
-            if ($stokCk) {
-                $stokCk->decrement('jumlah', min(floatval($stokCk->jumlah), $qtyDiff));
-            }
-
-            $batchCk = StokGudangBatch::where('gudang_id', $gudangCkId)
-                ->where('barang_id', $produkId)
-                ->where(function($q) use ($kodeProduksi) {
-                    $q->where('batch_number', 'like', "%{$kodeProduksi}%")
-                      ->orWhere('batch_number', 'like', 'CK-%');
-                })
-                ->latest('id')
-                ->first();
-            if ($batchCk) {
-                $batchCk->increment('qty_keluar', $qtyDiff);
-                $batchCk->decrement('qty_sisa', min(floatval($batchCk->qty_sisa), $qtyDiff));
-                if ($batchCk->qty_sisa <= 0) $batchCk->is_habis = true;
-                $batchCk->save();
-            }
-        } elseif ($qtyDiff < 0) {
-            $returnQty = abs($qtyDiff);
-            $stokCk = StokGudang::where('gudang_id', $gudangCkId)->where('barang_id', $produkId)->first();
-            if ($stokCk) {
-                $stokCk->increment('jumlah', $returnQty);
-            }
+        // Validasi ulang bahwa pesanan benar-benar untuk outlet operasional (bukan stok CK/Cold Kitchen)
+        $target = app(\App\Services\BsjTransferSyncService::class)->resolveTargetForPesanan($pesanan, $produkId);
+        if (!$target['is_outlet'] || !$target['gudang_id'] || !$target['divisi_id']) {
+            return;
         }
 
-        // 3. Transaksi keluar dari Central Kitchen (hindari duplikasi)
-        if ($existingTxKeluar) {
-            $existingTxKeluar->update([
-                'tanggal'          => $transactionDate,
-                'gudang_asal_id'   => $gudangCkId,
-                'gudang_tujuan_id' => $outletGudangId,
-                'divisi_tujuan_id' => $kitchenDivId,
-                'qty'              => $qty,
-                'total_harga'      => $totalHpp,
-            ]);
-        } else {
-            TransaksiStok::create([
-                'tanggal'          => $transactionDate,
-                'tipe'             => 'keluar',
-                'source_type'      => 'transfer_ck',
-                'source_id'        => $produksiId,
-                'gudang_asal_id'   => $gudangCkId,
-                'gudang_tujuan_id' => $outletGudangId,
-                'divisi_tujuan_id' => $kitchenDivId,
-                'barang_id'        => $produkId,
-                'qty'              => $qty,
-                'total_harga'      => $totalHpp,
-                'created_by'       => auth()->id() ?? 1,
-            ]);
+        // Hanya izinkan transfer setelah produksi berstatus Selesai
+        $statusProduksi = DB::table('produksi')->where('id', $produksiId)->value('status_produksi');
+        if (strtolower($statusProduksi ?? '') !== 'selesai') {
+            return;
         }
 
-        // 4. Tambah/sesuaikan stok gudang outlet pada divisi Kitchen hanya selisihnya
-        $stokOutlet = StokGudang::where('gudang_id', $outletGudangId)
-            ->where('divisi_id', $kitchenDivId)
-            ->where('barang_id', $produkId)
-            ->first();
-        if ($stokOutlet) {
-            if ($qtyDiff > 0) {
-                $stokOutlet->increment('jumlah', $qtyDiff);
-            } elseif ($qtyDiff < 0) {
-                $stokOutlet->decrement('jumlah', min(floatval($stokOutlet->jumlah), abs($qtyDiff)));
-            }
-        } else {
-            StokGudang::create([
-                'gudang_id' => $outletGudangId,
-                'divisi_id' => $kitchenDivId,
-                'barang_id' => $produkId,
-                'jumlah'    => $qty,
-            ]);
-        }
-
-        // 5. Buat batch di outlet divisi Kitchen (idempotent)
-        $batchNo = 'TRANSFER-CK-' . $kodeProduksi . '-' . $pesanan->id;
-        $batchOutlet = StokGudangBatch::where('gudang_id', $outletGudangId)
-            ->where('barang_id', $produkId)
-            ->where('batch_number', $batchNo)
-            ->first();
-
-        if ($batchOutlet) {
-            $batchOutlet->divisi_id = $kitchenDivId;
-            $batchOutlet->qty_masuk = $qty;
-            $batchOutlet->qty_sisa  = max(0, floatval($batchOutlet->qty_sisa) + $qtyDiff);
-            $batchOutlet->harga_per_qty = $hppPerUnit;
-            $batchOutlet->is_habis = ($batchOutlet->qty_sisa <= 0);
-            $batchOutlet->created_at = $transactionDate;
-            $batchOutlet->save();
-        } else {
-            $supplierId = DB::table('suppliers')->value('id') ?? 1;
-            StokGudangBatch::create([
-                'gudang_id'           => $outletGudangId,
-                'divisi_id'           => $kitchenDivId,
-                'supplier_id'         => $supplierId,
-                'barang_id'           => $produkId,
-                'pembelian_id'        => null,
-                'pembelian_detail_id' => null,
-                'batch_number'        => $batchNo,
-                'qty_masuk'           => $qty,
-                'qty_keluar'          => 0,
-                'qty_sisa'            => $qty,
-                'harga_per_qty'       => $hppPerUnit,
-                'is_habis'            => false,
-                'created_at'          => $transactionDate,
-            ]);
-        }
-
-        // 6. Transaksi masuk ke Outlet Kitchen (hindari duplikasi)
-        if ($existingTxMasuk) {
-            $existingTxMasuk->update([
-                'tanggal'          => $transactionDate,
-                'gudang_asal_id'   => $gudangCkId,
-                'gudang_tujuan_id' => $outletGudangId,
-                'divisi_tujuan_id' => $kitchenDivId,
-                'qty'              => $qty,
-                'total_harga'      => $totalHpp,
-            ]);
-        } else {
-            TransaksiStok::create([
-                'tanggal'          => $transactionDate,
-                'tipe'             => 'masuk',
-                'source_type'      => 'transfer_ck',
-                'source_id'        => $produksiId,
-                'gudang_asal_id'   => $gudangCkId,
-                'gudang_tujuan_id' => $outletGudangId,
-                'divisi_tujuan_id' => $kitchenDivId,
-                'barang_id'        => $produkId,
-                'qty'              => $qty,
-                'total_harga'      => $totalHpp,
-                'created_by'       => auth()->id() ?? 1,
-            ]);
-        }
-
-        // 6. Buat Surat Jalan / Pengiriman otomatis dengan status Selesai
-        $noPengiriman = 'DO-CK-' . $kodeProduksi . '-' . $pesanan->id;
-        $pengiriman = Pengiriman::where('no_pengiriman', $noPengiriman)
-            ->orWhere('pesanan_id', $pesanan->id)
-            ->first();
-
-        if (!$pengiriman) {
-            try {
-                $pengiriman = Pengiriman::create([
-                    'no_pengiriman'      => $noPengiriman,
-                    'pesanan_id'         => $pesanan->id,
-                    'tanggal_pengiriman' => $transactionDate,
-                    'kurir'              => 'Internal CK Transfer',
-                    'status_pengiriman'  => 'Selesai',
-                ]);
-            } catch (\Exception $e) {
-                $pengiriman = Pengiriman::where('no_pengiriman', $noPengiriman)
-                    ->orWhere('pesanan_id', $pesanan->id)
-                    ->first();
-                if (!$pengiriman) {
-                    throw $e;
-                }
-            }
-        }
-
-        if ($pengiriman) {
-            $pUp = [];
-            if ($pengiriman->status_pengiriman !== 'Selesai') {
-                $pUp['status_pengiriman'] = 'Selesai';
-            }
-            if ($isBsjItem && $pengiriman->tanggal_pengiriman != date('Y-m-d', strtotime($transactionDate))) {
-                $pUp['tanggal_pengiriman'] = date('Y-m-d', strtotime($transactionDate));
-            }
-            if (!empty($pUp)) {
-                $pengiriman->update($pUp);
-            }
-        }
-
-        if ($pengiriman) {
-            PengirimanDetail::firstOrCreate(
-                ['pengiriman_id' => $pengiriman->id, 'barang_id' => $produkId],
-                ['qty_kirim' => $qty]
-            );
-        }
-
-        // 7. Reconcile ringkasan stok
-        StokGudang::reconcileStockSummary($produkId, $gudangCkId);
-        StokGudang::reconcileStockSummary($produkId, $outletGudangId, $kitchenDivId);
+        // Sinkronisasi 1:1 secara idempotent (keluar dari CK/Cold Kitchen + masuk ke outlet + batch + reconcile stok)
+        app(\App\Services\BsjTransferSyncService::class)->syncSingleProduksi((int) $produksiId);
     }
 }

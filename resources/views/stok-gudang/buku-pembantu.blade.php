@@ -1,11 +1,16 @@
 <x-app-layout>
     <div class="container-fluid px-2 px-md-4 py-3">
         <!-- HEADER -->
-        <div class="d-flex justify-content-between align-items-center mb-4">
+        <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-4">
             <div>
                 <h4 class="fw-bold text-dark mb-1">Buku Pembantu Persediaan</h4>
                 <p class="text-muted mb-0" style="font-size: 14px;">Memantau riwayat mutasi masuk, keluar, dan saldo akhir persediaan barang per periode secara detail.</p>
             </div>
+            @if(auth()->check() && (auth()->user()->isSuperAdmin() || auth()->user()->username === 'superadmin' || auth()->user()->isGudang() || auth()->user()->canEditWoQty()))
+                <a href="{{ route('stok-gudang.buku-pembantu.audit-transfer-ck', array_filter(['gudang_id' => $gudangId, 'divisi_id' => $divisiId])) }}" class="btn btn-outline-primary btn-sm fw-semibold shadow-sm px-3" style="border-radius: 8px;">
+                    <i class="bi bi-clipboard-check me-1"></i> Audit &amp; Rekonsiliasi BSJ (CK / Cold Kitchen)
+                </a>
+            @endif
         </div>
 
         <!-- FILTER CARD -->

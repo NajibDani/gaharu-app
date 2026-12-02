@@ -151,24 +151,12 @@ class PengirimanController extends Controller
                 ?? MasterGudang::where('kategori', 'Produksi')->first();
             if (!$gudangB2B) throw new \Exception('Gudang Central Kitchen / Produksi tidak ditemukan.');
 
-            // Tentukan gudang tujuan outlet (berlaku untuk Central Kitchen maupun Cold Kitchen jika pemesan adalah outlet)
-            $gudangTujuanOutlet = null;
-            // Gunakan gudang_id pesanan jika tersedia DAN bukan gudang asal
-            if ($pesanan->gudang_id && $pesanan->gudang_id != $gudangB2B->id) {
-                $gudangTujuanOutlet = MasterGudang::find($pesanan->gudang_id);
-            }
-            // Fallback: resolusi dari nama customer/outlet
-            if (!$gudangTujuanOutlet && $pesanan->customer_id) {
-                $customer = DB::table('customers')->where('id', $pesanan->customer_id)->first();
-                $custNama = strtolower($customer->nama ?? '');
-                if (str_contains($custNama, 'kejingga')) {
-                    $gudangTujuanOutlet = MasterGudang::where('nama', 'like', '%KeJingga%')
-                        ->orWhere('nama', 'like', '%Kejingga%')->first();
-                } elseif (str_contains($custNama, 'gaharu')) {
-                    $gudangTujuanOutlet = MasterGudang::where('nama', 'like', '%Gaharu%')
-                        ->where('kategori', 'Operasional')->first();
-                }
-            }
+            // Tentukan gudang & divisi tujuan outlet secara ketat (tanpa fallback ke Outlet Gaharu)
+            $targetOutlet = app(\App\Services\BsjTransferSyncService::class)->resolveTargetForPesanan($pesanan);
+            $gudangTujuanOutlet = ($targetOutlet['is_outlet'] && $targetOutlet['gudang_id'] && $targetOutlet['divisi_id'])
+                ? MasterGudang::find($targetOutlet['gudang_id'])
+                : null;
+            $resolvedKitchenDivId = $targetOutlet['divisi_id'];
 
             foreach ($activeDetails as $detail) {
                 $barangId = $detail['barang_id'];
@@ -199,6 +187,23 @@ class PengirimanController extends Controller
                     }
                 }
 
+                // Cek apakah barang untuk pesanan ini sudah ditransfer otomatis melalui approval WO (transfer_ck)
+                $alreadyTransferredByWo = false;
+                if ($gudangTujuanOutlet && $alokasiList->isNotEmpty()) {
+                    $prodIdsForOrder = $alokasiList->pluck('produksi_id')->unique()->toArray();
+                    $alreadyTransferredByWo = \App\Models\TransaksiStok::where('source_type', 'transfer_ck')
+                        ->whereIn('source_id', $prodIdsForOrder)
+                        ->where('tipe', 'masuk')
+                        ->where('barang_id', $barangId)
+                        ->where('gudang_tujuan_id', $gudangTujuanOutlet->id)
+                        ->where('divisi_tujuan_id', $resolvedKitchenDivId)
+                        ->exists();
+                }
+
+                if ($alreadyTransferredByWo) {
+                    continue;
+                }
+
                 $stok = DB::table('stok_gudang')
                     ->where('gudang_id', $gudangB2B->id)
                     ->where('barang_id', $barangId)
@@ -227,7 +232,7 @@ class PengirimanController extends Controller
 
                 $hppPerUnitKirim = $qtyKirim > 0 ? ($totalHppKirim / $qtyKirim) : 0;
 
-                // Catat Log Transaksi Keluar dari CK
+                // Catat Log Transaksi Keluar dari CK/Cold Kitchen
                 \App\Models\TransaksiStok::create([
                     'tanggal'        => now(),
                     'tipe'           => 'keluar',
@@ -240,14 +245,9 @@ class PengirimanController extends Controller
                     'created_by'     => auth()->id() ?? 1,
                 ]);
 
-                // Masukkan stok & batch ke Gudang Outlet Pemesan (berlaku untuk Central Kitchen & Cold Kitchen)
-                if ($gudangTujuanOutlet) {
-                    $kitchenDivId = DB::table('gudang_divisi')
-                        ->where('gudang_id', $gudangTujuanOutlet->id)
-                        ->where(function($q) {
-                            $q->where('nama', 'like', '%kitchen%')->orWhere('nama', 'like', '%dapur%');
-                        })
-                        ->value('id') ?? MasterGudang::resolveDivisiIdForBarang($gudangTujuanOutlet->id, $barangId);
+                // Masukkan stok & batch ke Gudang Outlet Pemesan (gunakan source_type='pengiriman' agar tidak bentrok dengan transfer_ck produksi)
+                if ($gudangTujuanOutlet && $resolvedKitchenDivId) {
+                    $kitchenDivId = $resolvedKitchenDivId;
 
                     $stokOutlet = DB::table('stok_gudang')
                         ->where('gudang_id', $gudangTujuanOutlet->id)
@@ -266,9 +266,7 @@ class PengirimanController extends Controller
                         ]);
                     }
 
-                    $supplierId  = DB::table('suppliers')->value('id') ?? 1;
-                    $pembelianId = DB::table('pembelian')->value('id') ?? 1;
-                    $pemDetailId = DB::table('pembelian_detail')->value('id') ?? 1;
+                    $supplierId = DB::table('suppliers')->value('id') ?? 1;
 
                     \App\Models\StokGudangBatch::create([
                         'gudang_id'           => $gudangTujuanOutlet->id,
@@ -277,7 +275,7 @@ class PengirimanController extends Controller
                         'barang_id'           => $barangId,
                         'pembelian_id'        => null,
                         'pembelian_detail_id' => null,
-                        'batch_number'        => 'TRANSFER-CK-' . $pengiriman->no_pengiriman,
+                        'batch_number'        => 'PENGIRIMAN-' . $pengiriman->no_pengiriman,
                         'qty_masuk'           => $qtyKirim,
                         'qty_keluar'          => 0,
                         'qty_sisa'            => $qtyKirim,
@@ -288,7 +286,7 @@ class PengirimanController extends Controller
                     \App\Models\TransaksiStok::create([
                         'tanggal'          => now(),
                         'tipe'             => 'masuk',
-                        'source_type'      => 'transfer_ck',
+                        'source_type'      => 'pengiriman',
                         'source_id'        => $pengiriman->id,
                         'gudang_asal_id'   => $gudangB2B->id,
                         'gudang_tujuan_id' => $gudangTujuanOutlet->id,
@@ -463,26 +461,12 @@ class PengirimanController extends Controller
                 ?? MasterGudang::where('kategori', 'Produksi')->first();
             if (!$gudangB2B) throw new \Exception('Gudang Central Kitchen / Produksi tidak ditemukan.');
 
-            // Tentukan gudang tujuan outlet jika ini pesanan Central Kitchen
-            $gudangTujuanOutlet = null;
-            if ($isCentralKitchen) {
-                // Gunakan gudang_id pesanan jika tersedia DAN bukan gudang CK (sumber)
-                if ($pesanan->gudang_id && $pesanan->gudang_id != $gudangB2B->id) {
-                    $gudangTujuanOutlet = MasterGudang::find($pesanan->gudang_id);
-                }
-                // Fallback: resolusi dari nama customer
-                if (!$gudangTujuanOutlet) {
-                    $customer = DB::table('customers')->where('id', $pesanan->customer_id)->first();
-                    $custNama = strtolower($customer->nama ?? '');
-                    if (str_contains($custNama, 'kejingga')) {
-                        $gudangTujuanOutlet = MasterGudang::where('nama', 'like', '%KeJingga%')
-                            ->orWhere('nama', 'like', '%Kejingga%')->first();
-                    } else {
-                        $gudangTujuanOutlet = MasterGudang::where('nama', 'like', '%Gaharu%')
-                            ->where('kategori', 'Operasional')->first();
-                    }
-                }
-            }
+            // Tentukan gudang & divisi tujuan outlet secara ketat (tanpa fallback ke Outlet Gaharu)
+            $targetOutlet = app(\App\Services\BsjTransferSyncService::class)->resolveTargetForPesanan($pesanan);
+            $gudangTujuanOutlet = ($targetOutlet['is_outlet'] && $targetOutlet['gudang_id'] && $targetOutlet['divisi_id'])
+                ? MasterGudang::find($targetOutlet['gudang_id'])
+                : null;
+            $resolvedKitchenDivId = $targetOutlet['divisi_id'];
 
             foreach ($pengiriman->details as $detail) {
                 $barangId = $detail->barang_id;
@@ -496,6 +480,23 @@ class PengirimanController extends Controller
 
                 if ($alokasiList->isEmpty()) {
                     throw new \Exception('Alokasi produksi untuk produk ini belum tersedia.');
+                }
+
+                // Cek apakah barang untuk pesanan ini sudah ditransfer otomatis melalui approval WO (transfer_ck)
+                $alreadyTransferredByWo = false;
+                if ($gudangTujuanOutlet) {
+                    $prodIdsForOrder = $alokasiList->pluck('produksi_id')->unique()->toArray();
+                    $alreadyTransferredByWo = \App\Models\TransaksiStok::where('source_type', 'transfer_ck')
+                        ->whereIn('source_id', $prodIdsForOrder)
+                        ->where('tipe', 'masuk')
+                        ->where('barang_id', $barangId)
+                        ->where('gudang_tujuan_id', $gudangTujuanOutlet->id)
+                        ->where('divisi_tujuan_id', $resolvedKitchenDivId)
+                        ->exists();
+                }
+
+                if ($alreadyTransferredByWo) {
+                    continue;
                 }
 
                 $sisaAlokasi = $alokasiList->sum(function ($a) {
@@ -545,7 +546,7 @@ class PengirimanController extends Controller
 
                 $hppPerUnitKirim = $qtyKirim > 0 ? ($totalHppKirim / $qtyKirim) : 0;
 
-                // Catat Log Transaksi Keluar dari CK
+                // Catat Log Transaksi Keluar dari CK/Cold Kitchen
                 \App\Models\TransaksiStok::create([
                     'tanggal'        => now(),
                     'tipe'           => 'keluar',
@@ -558,14 +559,9 @@ class PengirimanController extends Controller
                     'created_by'     => auth()->id() ?? 1,
                 ]);
 
-                // JIKA CENTRAL KITCHEN: Masukkan stok & batch ke Gudang Outlet Pemesan dengan nilai HPP
-                if ($isCentralKitchen && $gudangTujuanOutlet) {
-                    $kitchenDivId = DB::table('gudang_divisi')
-                        ->where('gudang_id', $gudangTujuanOutlet->id)
-                        ->where(function($q) {
-                            $q->where('nama', 'like', '%kitchen%')->orWhere('nama', 'like', '%dapur%');
-                        })
-                        ->value('id') ?? MasterGudang::resolveDivisiIdForBarang($gudangTujuanOutlet->id, $barangId);
+                // Masukkan stok & batch ke Gudang Outlet Pemesan dengan source_type='pengiriman'
+                if ($gudangTujuanOutlet && $resolvedKitchenDivId) {
+                    $kitchenDivId = $resolvedKitchenDivId;
 
                     $stokOutlet = DB::table('stok_gudang')
                         ->where('gudang_id', $gudangTujuanOutlet->id)
@@ -584,9 +580,7 @@ class PengirimanController extends Controller
                         ]);
                     }
 
-                    $supplierId  = DB::table('suppliers')->value('id') ?? 1;
-                    $pembelianId = DB::table('pembelian')->value('id') ?? 1;
-                    $pemDetailId = DB::table('pembelian_detail')->value('id') ?? 1;
+                    $supplierId = DB::table('suppliers')->value('id') ?? 1;
 
                     \App\Models\StokGudangBatch::create([
                         'gudang_id'           => $gudangTujuanOutlet->id,
@@ -595,7 +589,7 @@ class PengirimanController extends Controller
                         'barang_id'           => $barangId,
                         'pembelian_id'        => null,
                         'pembelian_detail_id' => null,
-                        'batch_number'        => 'TRANSFER-CK-' . $pengiriman->no_pengiriman,
+                        'batch_number'        => 'PENGIRIMAN-' . $pengiriman->no_pengiriman,
                         'qty_masuk'           => $qtyKirim,
                         'qty_keluar'          => 0,
                         'qty_sisa'            => $qtyKirim,
@@ -606,7 +600,7 @@ class PengirimanController extends Controller
                     \App\Models\TransaksiStok::create([
                         'tanggal'          => now(),
                         'tipe'             => 'masuk',
-                        'source_type'      => 'transfer_ck',
+                        'source_type'      => 'pengiriman',
                         'source_id'        => $pengiriman->id,
                         'gudang_asal_id'   => $gudangB2B->id,
                         'gudang_tujuan_id' => $gudangTujuanOutlet->id,

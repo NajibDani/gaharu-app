@@ -922,13 +922,13 @@ class StokGudangController extends Controller
             case 'transfer_ck':
                 $prod = \App\Models\Produksi::find($id);
                 if ($prod) {
-                    $doNumber = \App\Models\Pengiriman::where('pesanan_id', $prod->pesanan_id)->value('no_pengiriman');
-                    $batchDesc = $doNumber ?: $prod->kode_produksi;
-                    return $isMasuk ? "Transfer Masuk dari CK: {$batchDesc}" : "Transfer Keluar ke Outlet: {$batchDesc}";
-                }
-                $del = \App\Models\Pengiriman::find($id);
-                if ($del) {
-                    return $isMasuk ? "Transfer Masuk dari CK: {$del->no_pengiriman}" : "Transfer Keluar ke Outlet: {$del->no_pengiriman}";
+                    $gudangAsalNama = $prod->gudang_hasil_id
+                        ? DB::table('master_gudang')->where('id', $prod->gudang_hasil_id)->value('nama')
+                        : null;
+                    $isCold = $gudangAsalNama && str_contains(strtolower($gudangAsalNama), 'cold kitchen');
+                    $labelSumber = $isCold ? 'Cold Kitchen' : 'CK';
+                    $batchDesc = $prod->kode_produksi ?: "ID: {$id}";
+                    return $isMasuk ? "Transfer Masuk dari {$labelSumber}: {$batchDesc}" : "Transfer Keluar ke Outlet ({$labelSumber}): {$batchDesc}";
                 }
                 return $isMasuk ? "Transfer Masuk dari Central Kitchen (ID: {$id})" : "Transfer Keluar ke Outlet (ID: {$id})";
 
@@ -1191,16 +1191,18 @@ class StokGudangController extends Controller
                 }
             }
 
-            // 8. Backfill divisi_tujuan_id untuk transfer_ck & pengiriman ke gudang outlet agar langsung masuk ke Divisi Kitchen
+            // 8. Backfill divisi_tujuan_id hanya untuk pengiriman manual yang divisi_tujuan_id-nya masih NULL.
+            // Transaksi transfer_ck tidak boleh di-backfill secara membabi-buta di sini (dikelola ketat oleh BsjTransferSyncService).
             $q8 = DB::table('transaksi_stok as ts')
-                ->whereIn('ts.source_type', ['transfer_ck', 'pengiriman'])
+                ->where('ts.source_type', 'pengiriman')
                 ->where('ts.tipe', 'masuk')
+                ->whereNull('ts.divisi_tujuan_id')
                 ->whereIn('ts.gudang_tujuan_id', $outletIds);
             if ($barangId) {
                 $q8->where('ts.barang_id', $barangId);
             }
-            $ckOutletTxs = $q8->get();
-            foreach ($ckOutletTxs as $cTx) {
+            $pengOutletTxs = $q8->get();
+            foreach ($pengOutletTxs as $cTx) {
                 $kDivId = DB::table('gudang_divisi')
                     ->where('gudang_id', $cTx->gudang_tujuan_id)
                     ->where(function($q) {
@@ -1208,19 +1210,8 @@ class StokGudangController extends Controller
                     })
                     ->value('id') ?? MasterGudang::resolveDivisiIdForBarang($cTx->gudang_tujuan_id, $cTx->barang_id);
 
-                if ($kDivId && $cTx->divisi_tujuan_id != $kDivId) {
+                if ($kDivId) {
                     DB::table('transaksi_stok')->where('id', $cTx->id)->update(['divisi_tujuan_id' => $kDivId]);
-
-                    DB::table('stok_gudang_batch')
-                        ->where('gudang_id', $cTx->gudang_tujuan_id)
-                        ->where('barang_id', $cTx->barang_id)
-                        ->where(function($q) {
-                            $q->where('batch_number', 'like', 'TRANSFER-CK-%')
-                              ->orWhere('batch_number', 'like', 'CK-TRF-%')
-                              ->orWhere('batch_number', 'like', 'CK-%');
-                        })
-                        ->update(['divisi_id' => $kDivId]);
-
                     \App\Models\StokGudang::reconcileStockSummary($cTx->barang_id, $cTx->gudang_tujuan_id, $kDivId);
                 }
             }
@@ -1233,878 +1224,27 @@ class StokGudangController extends Controller
      * Auto-heal transfer bahan setengah jadi (BSJ) dari hasil produksi Central Kitchen yang sudah disetujui (Approved / Selesai)
      * agar langsung tercatat masuk ke Divisi Kitchen outlet pemesan.
      */
-    public static function autoHealApprovedCkProductionTransfers($barangId = null)
+    public static function autoHealApprovedCkProductionTransfers($barangId = null, $gudangId = null, $divisiId = null, $forceExecute = false)
     {
         try {
-            $gudangCk = MasterGudang::where('nama', 'like', '%Central Kitchen%')->first();
-            $gudangCkId = $gudangCk ? $gudangCk->id : 1;
-
-            $affectedItems = [];
-
-            // 0 & 1. Backdate tanggal BSJ ke tanggal pesanan dan backfill divisi_tujuan_id tanpa cek status approved dinonaktifkan.
-            // Mutasi masuk transfer_ck hanya boleh dibuat/disinkronkan saat Input & Approve (status_produksi = 'Selesai').
-
-            // Helper resolver untuk outlet gudang dan divisi kitchen
-            $resolveOutletInfo = function($pesananGudangId, $pesananDivisiId, $customerNama, $customerId, $produkId) use ($gudangCkId) {
-                $custNama = strtolower($customerNama ?? '');
-                if (!$custNama && $customerId) {
-                    $custNama = strtolower(DB::table('customers')->where('id', $customerId)->value('nama') ?? '');
-                }
-
-                $outletGudangId = null;
-                if ($pesananGudangId && $pesananGudangId != $gudangCkId) {
-                    $outletGudangId = $pesananGudangId;
-                }
-                if (!$outletGudangId) {
-                    if (str_contains($custNama, 'central kitchen')) {
-                        return [null, null];
-                    }
-
-                    if (str_contains($custNama, 'kejingga') || str_contains($custNama, 'kj')) {
-                        $outletGudangId = MasterGudang::where(function($q) {
-                            $q->where('nama', 'like', '%KeJingga%')->orWhere('nama', 'like', '%Kejingga%');
-                        })->value('id') ?? 5;
-                    } elseif (str_contains($custNama, 'gaharu')) {
-                        $outletGudangId = MasterGudang::where('nama', 'like', '%Gaharu%')
-                            ->where('kategori', 'Operasional')
-                            ->value('id') ?? MasterGudang::where('nama', 'like', '%Gaharu%')->value('id') ?? 3;
-                    }
-                }
-
-                if (!$outletGudangId) {
-                    return [null, null];
-                }
-
-                // Cari ID divisi Kitchen pada gudang outlet
-                $kitchenDivId = null;
-                if ($pesananDivisiId) {
-                    $validDiv = DB::table('gudang_divisi')->where('id', $pesananDivisiId)->where('gudang_id', $outletGudangId)->value('id');
-                    if ($validDiv) $kitchenDivId = $validDiv;
-                }
-                if (!$kitchenDivId) {
-                    $kitchenDivId = DB::table('gudang_divisi')
-                        ->where('gudang_id', $outletGudangId)
-                        ->where(function($q) {
-                            $q->where('nama', 'like', '%kitchen%')->orWhere('nama', 'like', '%dapur%');
-                        })
-                        ->value('id') ?? MasterGudang::resolveDivisiIdForBarang($outletGudangId, $produkId);
-                }
-                if (!$kitchenDivId) {
-                    $kitchenDivId = DB::table('gudang_divisi')->where('gudang_id', $outletGudangId)->value('id');
-                }
-
-                return [$outletGudangId, $kitchenDivId];
-            };
-
-            // 2. Cari seluruh alokasi pesanan dari produksi CK berstatus Selesai yang belum tercatat di outlet kitchen
-            $allocQuery = DB::table('alokasi_produksi_pesanan as app')
-                ->join('produksi as p', 'app.produksi_id', '=', 'p.id')
-                ->join('pesanan as pes', 'app.pesanan_id', '=', 'pes.id')
-                ->leftJoin('customers as cust', 'pes.customer_id', '=', 'cust.id')
-                ->where(DB::raw('LOWER(p.status_produksi)'), 'selesai')
-                ->where('app.qty_alokasi', '>', 0)
-                ->whereExists(function($sq) {
-                    $sq->select(DB::raw(1))
-                       ->from('pesanan_detail as pd_chk')
-                       ->whereRaw('pd_chk.pesanan_id = app.pesanan_id')
-                       ->whereRaw('pd_chk.produk_id = app.produk_id');
-                })
-                ->select(
-                    'app.*',
-                    'p.kode_produksi',
-                    'p.tanggal_selesai',
-                    'p.tanggal_mulai',
-                    'p.gudang_hasil_id',
-                    'pes.customer_id',
-                    'cust.nama as customer_nama',
-                    'pes.gudang_id as pesanan_gudang_id',
-                    'pes.divisi_id as pesanan_divisi_id',
-                    'pes.kode_pesanan',
-                    'pes.tanggal as pesanan_tanggal',
-                    'pes.created_at as pesanan_created_at'
-                );
-
-            if ($barangId) {
-                $allocQuery->where('app.produk_id', $barangId);
+            // Hanya jalankan sinkronisasi penuh saat diminta secara eksplisit (Refresh Data Mutasi / syncRefresh).
+            // Jangan pernah membuat mutasi baru atau backdate diam-diam saat halaman dibuka (read-only).
+            if (!$forceExecute && !request()->boolean("refresh") && !request()->boolean("sync")) {
+                return null;
             }
 
-            // Dinonaktifkan agar Buku Pembantu Mutasi tidak membuat transaksi transfer_ck fiktif/ganda
-            $allocations = collect();
-
-            // Selalu bersihkan duplikasi transfer_ck masuk agar tidak ada mutasi ganda di Buku Pembantu
-            $dupRows = DB::table('transaksi_stok')
-                ->where('source_type', 'transfer_ck')
-                ->where('tipe', 'masuk')
-                ->when($barangId, fn($q) => $q->where('barang_id', $barangId))
-                ->select('source_id', 'barang_id', 'gudang_tujuan_id', DB::raw('MAX(divisi_tujuan_id) as divisi_tujuan_id'), DB::raw('MIN(id) as keep_id'), DB::raw('COUNT(*) as cnt'))
-                ->groupBy('source_id', 'barang_id', 'gudang_tujuan_id')
-                ->having('cnt', '>', 1)
-                ->get();
-
-            foreach ($dupRows as $dRow) {
-                DB::table('transaksi_stok')
-                    ->where('source_type', 'transfer_ck')
-                    ->where('tipe', 'masuk')
-                    ->where('source_id', $dRow->source_id)
-                    ->where('barang_id', $dRow->barang_id)
-                    ->where('gudang_tujuan_id', $dRow->gudang_tujuan_id)
-                    ->where('id', '!=', $dRow->keep_id)
-                    ->delete();
-                $affectedItems[] = [
-                    'barang_id' => $dRow->barang_id,
-                    'gudang_id' => $dRow->gudang_tujuan_id,
-                    'divisi_id' => $dRow->divisi_tujuan_id,
-                ];
-            }
-
-            // Jika user menekan Refresh Data Mutasi, bersihkan transfer_ck yang berasal dari pesanan customer Central Kitchen & duplikatnya
-            if (request()->boolean('refresh')) {
-                $gudangId = request('gudang_id');
-                $ckErrRows = DB::table('transaksi_stok as ts')
-                    ->join('produksi as p', 'ts.source_id', '=', 'p.id')
-                    ->join('pesanan as pes', 'p.pesanan_id', '=', 'pes.id')
-                    ->join('customers as c', 'pes.customer_id', '=', 'c.id')
-                    ->where('ts.source_type', 'transfer_ck')
-                    ->where('ts.tipe', 'masuk')
-                    ->whereRaw('LOWER(c.nama) LIKE ?', ['%central kitchen%'])
-                    ->when($barangId, fn($q) => $q->where('ts.barang_id', $barangId))
-                    ->when($gudangId, fn($q) => $q->where('ts.gudang_tujuan_id', $gudangId))
-                    ->select('ts.id', 'ts.barang_id', 'ts.gudang_tujuan_id', 'ts.divisi_tujuan_id', 'p.kode_produksi')
-                    ->get();
-
-                foreach ($ckErrRows as $errRow) {
-                    DB::table('transaksi_stok')->where('id', $errRow->id)->delete();
-                    if (!empty($errRow->kode_produksi)) {
-                        DB::table('stok_gudang_batch')
-                            ->where('gudang_id', $errRow->gudang_tujuan_id)
-                            ->where('barang_id', $errRow->barang_id)
-                            ->where('batch_number', 'like', 'TRANSFER-CK-' . $errRow->kode_produksi . '%')
-                            ->delete();
-                    }
-                    $affectedItems[] = [
-                        'barang_id' => $errRow->barang_id,
-                        'gudang_id' => $errRow->gudang_tujuan_id,
-                        'divisi_id' => $errRow->divisi_tujuan_id,
-                    ];
-                }
-
-                // Hapus transfer_ck masuk tanpa sumber produksi Selesai / pengiriman sah atau beda gudang tujuan
-                $invalidRows = DB::table('transaksi_stok as ts')
-                    ->leftJoin('produksi as p', 'ts.source_id', '=', 'p.id')
-                    ->leftJoin('pesanan as pes', 'p.pesanan_id', '=', 'pes.id')
-                    ->leftJoin('pengiriman as peng', 'ts.source_id', '=', 'peng.id')
-                    ->where('ts.source_type', 'transfer_ck')
-                    ->where('ts.tipe', 'masuk')
-                    ->when($barangId, fn($q) => $q->where('ts.barang_id', $barangId))
-                    ->when($gudangId, fn($q) => $q->where('ts.gudang_tujuan_id', $gudangId))
-                    ->where(function ($q) {
-                        $q->where(function ($sub) {
-                            $sub->whereNull('p.id')->whereNull('peng.id');
-                        })->orWhere(function ($sub) {
-                            $sub->whereNotNull('p.id')->whereRaw("LOWER(COALESCE(p.status_produksi, '')) != 'selesai'");
-                        })->orWhere(function ($sub) {
-                            $sub->whereNotNull('pes.gudang_id')->whereColumn('pes.gudang_id', '!=', 'ts.gudang_tujuan_id');
-                        });
-                    })
-                    ->select('ts.id', 'ts.barang_id', 'ts.gudang_tujuan_id', 'ts.divisi_tujuan_id')
-                    ->get();
-
-                foreach ($invalidRows as $inv) {
-                    DB::table('transaksi_stok')->where('id', $inv->id)->delete();
-                    $affectedItems[] = [
-                        'barang_id' => $inv->barang_id,
-                        'gudang_id' => $inv->gudang_tujuan_id,
-                        'divisi_id' => $inv->divisi_tujuan_id,
-                    ];
-                }
-
-                // Sinkronkan qty transfer_ck masuk dengan qty_alokasi pada produksi Selesai
-                $mismatchRows = DB::table('transaksi_stok as ts')
-                    ->join('produksi as p', 'ts.source_id', '=', 'p.id')
-                    ->join('alokasi_produksi_pesanan as app', function ($j) {
-                        $j->on('app.produksi_id', '=', 'p.id')->on('app.produk_id', '=', 'ts.barang_id');
-                    })
-                    ->where('ts.source_type', 'transfer_ck')
-                    ->where('ts.tipe', 'masuk')
-                    ->whereRaw("LOWER(p.status_produksi) = 'selesai'")
-                    ->whereRaw('ABS(ts.qty - app.qty_alokasi) > 0.01')
-                    ->when($barangId, fn($q) => $q->where('ts.barang_id', $barangId))
-                    ->when($gudangId, fn($q) => $q->where('ts.gudang_tujuan_id', $gudangId))
-                    ->select('ts.id', 'ts.barang_id', 'ts.gudang_tujuan_id', 'ts.divisi_tujuan_id', 'app.qty_alokasi')
-                    ->get();
-
-                foreach ($mismatchRows as $mm) {
-                    DB::table('transaksi_stok')->where('id', $mm->id)->update(['qty' => $mm->qty_alokasi]);
-                    $affectedItems[] = [
-                        'barang_id' => $mm->barang_id,
-                        'gudang_id' => $mm->gudang_tujuan_id,
-                        'divisi_id' => $mm->divisi_tujuan_id,
-                    ];
-                }
-
-                $dupRows = DB::table('transaksi_stok')
-                    ->where('source_type', 'transfer_ck')
-                    ->where('tipe', 'masuk')
-                    ->when($barangId, fn($q) => $q->where('barang_id', $barangId))
-                    ->when($gudangId, fn($q) => $q->where('gudang_tujuan_id', $gudangId))
-                    ->select('source_id', 'barang_id', 'gudang_tujuan_id', 'divisi_tujuan_id', DB::raw('MIN(id) as keep_id'), DB::raw('COUNT(*) as cnt'))
-                    ->groupBy('source_id', 'barang_id', 'gudang_tujuan_id', 'divisi_tujuan_id')
-                    ->having('cnt', '>', 1)
-                    ->get();
-
-                foreach ($dupRows as $dRow) {
-                    DB::table('transaksi_stok')
-                        ->where('source_type', 'transfer_ck')
-                        ->where('tipe', 'masuk')
-                        ->where('source_id', $dRow->source_id)
-                        ->where('barang_id', $dRow->barang_id)
-                        ->where('gudang_tujuan_id', $dRow->gudang_tujuan_id)
-                        ->where('id', '!=', $dRow->keep_id)
-                        ->delete();
-                    $affectedItems[] = [
-                        'barang_id' => $dRow->barang_id,
-                        'gudang_id' => $dRow->gudang_tujuan_id,
-                        'divisi_id' => $dRow->divisi_tujuan_id,
-                    ];
-                }
-
-                // Bersihkan juga source_type = 'pengiriman' yang berasal dari pesanan customer Central Kitchen & duplikatnya
-                $pengErrRows = DB::table('transaksi_stok as ts')
-                    ->join('pengiriman as peng', 'ts.source_id', '=', 'peng.id')
-                    ->join('pesanan as pes', 'peng.pesanan_id', '=', 'pes.id')
-                    ->join('customers as c', 'pes.customer_id', '=', 'c.id')
-                    ->where('ts.source_type', 'pengiriman')
-                    ->where('ts.tipe', 'masuk')
-                    ->whereRaw('LOWER(c.nama) LIKE ?', ['%central kitchen%'])
-                    ->when($barangId, fn($q) => $q->where('ts.barang_id', $barangId))
-                    ->when($gudangId, fn($q) => $q->where('ts.gudang_tujuan_id', $gudangId))
-                    ->select('ts.id', 'ts.barang_id', 'ts.gudang_tujuan_id', 'ts.divisi_tujuan_id')
-                    ->get();
-
-                foreach ($pengErrRows as $pErr) {
-                    DB::table('transaksi_stok')->where('id', $pErr->id)->delete();
-                    $affectedItems[] = [
-                        'barang_id' => $pErr->barang_id,
-                        'gudang_id' => $pErr->gudang_tujuan_id,
-                        'divisi_id' => $pErr->divisi_tujuan_id,
-                    ];
-                }
-
-                $pengDupRows = DB::table('transaksi_stok')
-                    ->where('source_type', 'pengiriman')
-                    ->where('tipe', 'masuk')
-                    ->when($barangId, fn($q) => $q->where('barang_id', $barangId))
-                    ->when($gudangId, fn($q) => $q->where('gudang_tujuan_id', $gudangId))
-                    ->select('source_id', 'barang_id', 'gudang_tujuan_id', 'divisi_tujuan_id', DB::raw('MIN(id) as keep_id'), DB::raw('COUNT(*) as cnt'))
-                    ->groupBy('source_id', 'barang_id', 'gudang_tujuan_id', 'divisi_tujuan_id')
-                    ->having('cnt', '>', 1)
-                    ->get();
-
-                foreach ($pengDupRows as $pdRow) {
-                    DB::table('transaksi_stok')
-                        ->where('source_type', 'pengiriman')
-                        ->where('tipe', 'masuk')
-                        ->where('source_id', $pdRow->source_id)
-                        ->where('barang_id', $pdRow->barang_id)
-                        ->where('gudang_tujuan_id', $pdRow->gudang_tujuan_id)
-                        ->where('id', '!=', $pdRow->keep_id)
-                        ->delete();
-                    $affectedItems[] = [
-                        'barang_id' => $pdRow->barang_id,
-                        'gudang_id' => $pdRow->gudang_tujuan_id,
-                        'divisi_id' => $pdRow->divisi_tujuan_id,
-                    ];
-                }
-            }
-
-            foreach ($allocations as $al) {
-                [$outletGudangId, $kitchenDivId] = $resolveOutletInfo(
-                    $al->pesanan_gudang_id,
-                    $al->pesanan_divisi_id,
-                    $al->customer_nama,
-                    $al->customer_id,
-                    $al->produk_id
-                );
-
-                if (!$outletGudangId || !$kitchenDivId) {
-                    continue;
-                }
-
-                // Jangan bangkitkan kembali transfer yang telah dihapus secara eksplisit oleh pengguna
-                $isDeletedByUser = DB::table('deleted_ck_transfers')
-                    ->where('barang_id', $al->produk_id)
-                    ->where(function($q) use ($al, $outletGudangId) {
-                        $q->where('produksi_id', $al->produksi_id)
-                          ->orWhere('pesanan_id', $al->pesanan_id);
-                    })
-                    ->exists();
-
-                if ($isDeletedByUser) {
-                    continue;
-                }
-
-                // Cek apakah mutasi masuk ke outlet sudah pernah dicatat
-                $existingTxOutlet = DB::table('transaksi_stok')
-                    ->where('barang_id', $al->produk_id)
-                    ->where('gudang_tujuan_id', $outletGudangId)
-                    ->where('tipe', 'masuk')
-                    ->where(function($q) use ($al) {
-                        $q->where(function($sub) use ($al) {
-                            $sub->where('source_type', 'transfer_ck')
-                                ->where('source_id', $al->produksi_id);
-                        })->orWhere(function($sub) use ($al) {
-                            $sub->where('source_type', 'pengiriman')
-                                ->whereIn('source_id', function($sq) use ($al) {
-                                    $sq->select('id')->from('pengiriman')->where('pesanan_id', $al->pesanan_id);
-                                });
-                        });
-                    })
-                    ->first();
-
-                // Tanggal selesai produksi di CK
-                $prodDate = $al->tanggal_selesai ?: ($al->tanggal_mulai ?: now());
-
-                // Ambil tanggal WO jika ada
-                $woDate = DB::table('work_order_detail as wod_dt')
-                    ->join('work_order as wo_dt', 'wod_dt.work_order_id', '=', 'wo_dt.id')
-                    ->where('wod_dt.pesanan_id', $al->pesanan_id)
-                    ->where('wod_dt.produk_id', $al->produk_id)
-                    ->value('wo_dt.tanggal_wo');
-
-                // Khusus BSJ: Tanggal masuk ke buku pembantu outlet sesuai tanggal permintaan outlet, bukan approval produksi
-                $isBsj = DB::table('master_barang')->where('id', $al->produk_id)->value('is_bahan_setengah_jadi');
-                if ($isBsj && !empty($al->pesanan_tanggal)) {
-                    $timePart = !empty($al->pesanan_created_at) ? date('H:i:s', strtotime($al->pesanan_created_at)) : '08:00:00';
-                    $txDate = date('Y-m-d', strtotime($al->pesanan_tanggal)) . ' ' . $timePart;
-                } else {
-                    $txDate = $prodDate;
-                }
-
-                if ($existingTxOutlet) {
-                    $updatePayload = [];
-                    if ($kitchenDivId && $existingTxOutlet->divisi_tujuan_id != $kitchenDivId) {
-                        $updatePayload['divisi_tujuan_id'] = $kitchenDivId;
-                    }
-                    if ($existingTxOutlet->source_type === 'transfer_ck' && abs((float)$existingTxOutlet->qty - (float)$al->qty_alokasi) > 0.01) {
-                        $updatePayload['qty'] = (float)$al->qty_alokasi;
-                        if (!empty($al->total_hpp_alokasi) && (float)$al->total_hpp_alokasi > 0) {
-                            $updatePayload['total_harga'] = (float)$al->total_hpp_alokasi;
-                        }
-                    }
-                    if ($isBsj) {
-                        // Untuk BSJ, pastikan tanggal selalu sinkron dengan tanggal permintaan pesanan outlet
-                        if ($existingTxOutlet->tanggal != $txDate) {
-                            $updatePayload['tanggal'] = $txDate;
-                        }
-                    } else {
-                        // Jika tanggal transfer non-BSJ tercatat sebelum produksi selesai atau lebih dari H+1, perbaiki ke tanggal produksi
-                        $prodDateH1 = date('Y-m-d 23:59:59', strtotime($prodDate . ' +1 day'));
-                        if ($existingTxOutlet->tanggal < $prodDate || $existingTxOutlet->tanggal > $prodDateH1) {
-                            $updatePayload['tanggal'] = $txDate;
-                        }
-                    }
-
-                    if (!empty($updatePayload)) {
-                        DB::table('transaksi_stok')->where('id', $existingTxOutlet->id)->update($updatePayload);
-                        
-                        // Perbarui juga transaksi keluar terkait di CK jika tanggalnya berubah
-                        if (isset($updatePayload['tanggal'])) {
-                            DB::table('transaksi_stok')
-                                ->where('source_type', 'transfer_ck')
-                                ->where('source_id', $al->produksi_id)
-                                ->where('tipe', 'keluar')
-                                ->where('barang_id', $al->produk_id)
-                                ->update(['tanggal' => $txDate]);
-
-                            if ($isBsj && !empty($al->pesanan_tanggal)) {
-                                DB::table('pengiriman')
-                                    ->where('pesanan_id', $al->pesanan_id)
-                                    ->where('no_pengiriman', 'like', 'DO-CK-%')
-                                    ->update(['tanggal_pengiriman' => date('Y-m-d', strtotime($al->pesanan_tanggal))]);
-                            }
-                        }
-
-                        $batchUpdate = [];
-                        if ($kitchenDivId) $batchUpdate['divisi_id'] = $kitchenDivId;
-                        if (isset($updatePayload['tanggal'])) $batchUpdate['created_at'] = $txDate;
-
-                        $bQuery = DB::table('stok_gudang_batch')
-                            ->where('gudang_id', $outletGudangId)
-                            ->where('barang_id', $al->produk_id);
-                        if (!empty($al->kode_produksi)) {
-                            $bQuery->where('batch_number', 'like', "%{$al->kode_produksi}%");
-                        }
-                        if (!empty($al->pesanan_id)) {
-                            $bQuery->where('batch_number', 'like', "%-{$al->pesanan_id}%");
-                        }
-                        $bQuery->update($batchUpdate);
-
-                        $affectedItems[] = ['barang_id' => $al->produk_id, 'gudang_id' => $outletGudangId, 'divisi_id' => $kitchenDivId];
-                    }
-                    continue;
-                }
-
-                // JIKA BELUM ADA SAMA SEKALI: Catat transfer masuk ke divisi Kitchen outlet & keluar dari CK
-                $qtyTransfer = floatval($al->qty_alokasi);
-                $hppPerUnit  = floatval($al->hpp_per_unit);
-                $totalHpp    = $qtyTransfer * $hppPerUnit;
-
-                // 1. Kurangi sisa stok dan batch di CK
-                $stokCk = DB::table('stok_gudang')
-                    ->where('gudang_id', $gudangCkId)
-                    ->where('barang_id', $al->produk_id)
-                    ->first();
-                if ($stokCk) {
-                    DB::table('stok_gudang')->where('id', $stokCk->id)->decrement('jumlah', min(floatval($stokCk->jumlah), $qtyTransfer));
-                }
-
-                $batchCk = StokGudangBatch::where('gudang_id', $gudangCkId)
-                    ->where('barang_id', $al->produk_id)
-                    ->where('batch_number', 'like', '%' . $al->kode_produksi . '%')
-                    ->first();
-                if ($batchCk) {
-                    $batchCk->increment('qty_keluar', $qtyTransfer);
-                    $batchCk->decrement('qty_sisa', min(floatval($batchCk->qty_sisa), $qtyTransfer));
-                    if ($batchCk->qty_sisa <= 0) $batchCk->is_habis = true;
-                    $batchCk->save();
-                }
-
-                // 2. Transaksi keluar dari Central Kitchen (jika belum tercatat)
-                $existingTxKeluar = DB::table('transaksi_stok')
-                    ->where('source_type', 'transfer_ck')
-                    ->where('source_id', $al->produksi_id)
-                    ->where('tipe', 'keluar')
-                    ->where('barang_id', $al->produk_id)
-                    ->first();
-                if (!$existingTxKeluar) {
-                    TransaksiStok::create([
-                        'tanggal'          => $txDate,
-                        'tipe'             => 'keluar',
-                        'source_type'      => 'transfer_ck',
-                        'source_id'        => $al->produksi_id,
-                        'gudang_asal_id'   => $gudangCkId,
-                        'gudang_tujuan_id' => $outletGudangId,
-                        'divisi_tujuan_id' => $kitchenDivId,
-                        'barang_id'        => $al->produk_id,
-                        'qty'              => $qtyTransfer,
-                        'total_harga'      => $totalHpp,
-                        'created_by'       => 1,
-                    ]);
-                }
-
-                // 3. Tambah stok gudang outlet pada divisi Kitchen
-                $stokOutlet = DB::table('stok_gudang')
-                    ->where('gudang_id', $outletGudangId)
-                    ->where('divisi_id', $kitchenDivId)
-                    ->where('barang_id', $al->produk_id)
-                    ->first();
-
-                if ($stokOutlet) {
-                    DB::table('stok_gudang')->where('id', $stokOutlet->id)->increment('jumlah', $qtyTransfer);
-                } else {
-                    DB::table('stok_gudang')->insert([
-                        'gudang_id' => $outletGudangId,
-                        'divisi_id' => $kitchenDivId,
-                        'barang_id' => $al->produk_id,
-                        'jumlah'    => $qtyTransfer,
-                    ]);
-                }
-
-                // 4. Buat batch di outlet divisi Kitchen
-                $supplierId = DB::table('suppliers')->value('id') ?? 1;
-                $batchNumber = 'TRANSFER-CK-' . $al->kode_produksi . '-' . $al->pesanan_id;
-                $existingBatch = StokGudangBatch::where('gudang_id', $outletGudangId)
-                    ->where('barang_id', $al->produk_id)
-                    ->where('batch_number', $batchNumber)
-                    ->first();
-
-                if ($existingBatch) {
-                    $existingBatch->divisi_id = $kitchenDivId;
-                    $existingBatch->created_at = $txDate;
-                    $existingBatch->save();
-                } else {
-                    StokGudangBatch::create([
-                        'gudang_id'           => $outletGudangId,
-                        'divisi_id'           => $kitchenDivId,
-                        'supplier_id'         => $supplierId,
-                        'barang_id'           => $al->produk_id,
-                        'pembelian_id'        => null,
-                        'pembelian_detail_id' => null,
-                        'batch_number'        => $batchNumber,
-                        'qty_masuk'           => $qtyTransfer,
-                        'qty_keluar'          => 0,
-                        'qty_sisa'            => $qtyTransfer,
-                        'harga_per_qty'       => $hppPerUnit,
-                        'is_habis'            => false,
-                        'created_at'          => $txDate,
-                    ]);
-                }
-
-                // 5. Transaksi masuk ke Outlet Kitchen
-                TransaksiStok::create([
-                    'tanggal'          => $txDate,
-                    'tipe'             => 'masuk',
-                    'source_type'      => 'transfer_ck',
-                    'source_id'        => $al->produksi_id,
-                    'gudang_asal_id'   => $gudangCkId,
-                    'gudang_tujuan_id' => $outletGudangId,
-                    'divisi_tujuan_id' => $kitchenDivId,
-                    'barang_id'        => $al->produk_id,
-                    'qty'              => $qtyTransfer,
-                    'total_harga'      => $totalHpp,
-                    'created_by'       => 1,
-                ]);
-
-                // 6. Buat Surat Jalan otomatis dengan status Selesai jika belum ada
-                $existingPengiriman = Pengiriman::where('pesanan_id', $al->pesanan_id)
-                    ->orWhere('no_pengiriman', 'DO-CK-' . $al->kode_produksi . '-' . $al->pesanan_id)
-                    ->first();
-                if (!$existingPengiriman) {
-                    try {
-                        $existingPengiriman = Pengiriman::firstOrCreate(
-                            ['no_pengiriman' => 'DO-CK-' . $al->kode_produksi . '-' . $al->pesanan_id],
-                            [
-                                'pesanan_id'         => $al->pesanan_id,
-                                'tanggal_pengiriman' => $txDate,
-                                'kurir'              => 'Internal CK Transfer',
-                                'status_pengiriman'  => 'Selesai',
-                            ]
-                        );
-                    } catch (\Exception $e) {
-                        $existingPengiriman = Pengiriman::where('pesanan_id', $al->pesanan_id)
-                            ->orWhere('no_pengiriman', 'DO-CK-' . $al->kode_produksi . '-' . $al->pesanan_id)
-                            ->first();
-                    }
-                } else {
-                    $existingPengiriman->update(['status_pengiriman' => 'Selesai']);
-                }
-
-                if ($existingPengiriman) {
-                    PengirimanDetail::firstOrCreate(
-                        ['pengiriman_id' => $existingPengiriman->id, 'barang_id' => $al->produk_id],
-                        ['qty_kirim' => $qtyTransfer]
-                    );
-                }
-
-                // 7. Update alokasi & status pesanan
-                DB::table('alokasi_produksi_pesanan')->where('id', $al->id)->update([
-                    'qty_terkirim' => $qtyTransfer,
-                ]);
-                DB::table('pesanan')->where('id', $al->pesanan_id)->update([
-                    'status_pesanan' => 'Selesai',
-                ]);
-
-                $affectedItems[] = ['barang_id' => $al->produk_id, 'gudang_id' => $outletGudangId, 'divisi_id' => $kitchenDivId];
-                $affectedItems[] = ['barang_id' => $al->produk_id, 'gudang_id' => $gudangCkId, 'divisi_id' => null];
-            }
-
-            // 3. DINONAKTIFKAN: Tidak boleh membuat transfer_ck / DO-CK sintetis dari produksi_detail tanpa alokasi & approval WO yang sah.
-            $prodDetails = collect();
-
-            foreach ($prodDetails as $pdet) {
-                // Jika pesanan_id kosong, coba cari dari work_order_detail
-                $pesananId = $pdet->pesanan_id;
-                $custNama = $pdet->customer_nama;
-                $custId = $pdet->customer_id;
-                $pesGudangId = $pdet->pesanan_gudang_id;
-                $pesDivId = $pdet->pesanan_divisi_id;
-                $pesTanggal = $pdet->pesanan_tanggal;
-                $pesCreatedAt = $pdet->pesanan_created_at;
-
-                if (!$pesananId) {
-                    $wod = DB::table('work_order_detail as wod')
-                        ->join('pesanan as ps', 'wod.pesanan_id', '=', 'ps.id')
-                        ->leftJoin('customers as cust', 'ps.customer_id', '=', 'cust.id')
-                        ->where('wod.produk_id', $pdet->produk_id)
-                        ->select('wod.pesanan_id', 'cust.nama as customer_nama', 'ps.customer_id', 'ps.gudang_id', 'ps.divisi_id', 'ps.tanggal', 'ps.created_at')
-                        ->first();
-                    if ($wod) {
-                        $pesananId = $wod->pesanan_id;
-                        $custNama = $wod->customer_nama;
-                        $custId = $wod->customer_id;
-                        $pesGudangId = $wod->gudang_id;
-                        $pesDivId = $wod->divisi_id;
-                        $pesTanggal = $wod->tanggal;
-                        $pesCreatedAt = $wod->created_at;
-                    }
-                }
-
-                if (!$pesananId) {
-                    continue;
-                }
-
-                // Pastikan item produk ini memang dipesan dalam pesanan_detail (bukan alokasi anomali)
-                $pesananDetailExists = DB::table('pesanan_detail')
-                    ->where('pesanan_id', $pesananId)
-                    ->where('produk_id', $pdet->produk_id)
-                    ->exists();
-
-                if (!$pesananDetailExists) {
-                    continue;
-                }
-
-                [$outletGudangId, $kitchenDivId] = $resolveOutletInfo(
-                    $pesGudangId,
-                    $pesDivId,
-                    $custNama,
-                    $custId,
-                    $pdet->produk_id
-                );
-
-                if (!$outletGudangId || !$kitchenDivId) {
-                    continue;
-                }
-
-                // Jangan bangkitkan kembali transfer yang telah dihapus secara eksplisit oleh pengguna
-                $isDeletedByUser = DB::table('deleted_ck_transfers')
-                    ->where('barang_id', $pdet->produk_id)
-                    ->where(function($q) use ($pdet, $pesananId) {
-                        $q->where('produksi_id', $pdet->produksi_id)
-                          ->orWhere('pesanan_id', $pesananId);
-                    })
-                    ->exists();
-
-                if ($isDeletedByUser) {
-                    continue;
-                }
-
-                // Cek apakah sudah tercatat transaksi masuk ke outlet
-                $hasTxMasuk = DB::table('transaksi_stok')
-                    ->where('barang_id', $pdet->produk_id)
-                    ->where('gudang_tujuan_id', $outletGudangId)
-                    ->where('tipe', 'masuk')
-                    ->where(function($q) use ($pdet, $pesananId) {
-                        $q->where(function($sub) use ($pdet) {
-                            $sub->where('source_type', 'transfer_ck')
-                                ->where('source_id', $pdet->produksi_id);
-                        })->orWhere(function($sub) use ($pesananId) {
-                            $sub->where('source_type', 'pengiriman')
-                                ->whereIn('source_id', function($sq) use ($pesananId) {
-                                    $sq->select('id')->from('pengiriman')->where('pesanan_id', $pesananId);
-                                });
-                        });
-                    })
-                    ->first();
-
-                $isBsj = DB::table('master_barang')->where('id', $pdet->produk_id)->value('is_bahan_setengah_jadi');
-                if ($isBsj && !empty($pesTanggal)) {
-                    $timePart = !empty($pesCreatedAt) ? date('H:i:s', strtotime($pesCreatedAt)) : '08:00:00';
-                    $txDate = date('Y-m-d', strtotime($pesTanggal)) . ' ' . $timePart;
-                } else {
-                    $txDate = $pdet->tanggal_selesai ?: ($pdet->tanggal_mulai ?: ($pesTanggal ?: now()));
-                }
-
-                if ($hasTxMasuk) {
-                    $updatePayload3 = [];
-                    if ($hasTxMasuk->divisi_tujuan_id != $kitchenDivId) {
-                        $updatePayload3['divisi_tujuan_id'] = $kitchenDivId;
-                    }
-                    if ($isBsj && $hasTxMasuk->tanggal != $txDate) {
-                        $updatePayload3['tanggal'] = $txDate;
-                    }
-
-                    if (!empty($updatePayload3)) {
-                        DB::table('transaksi_stok')->where('id', $hasTxMasuk->id)->update($updatePayload3);
-
-                        if (isset($updatePayload3['tanggal'])) {
-                            DB::table('transaksi_stok')
-                                ->where('source_type', 'transfer_ck')
-                                ->where('source_id', $pdet->produksi_id)
-                                ->where('tipe', 'keluar')
-                                ->where('barang_id', $pdet->produk_id)
-                                ->update(['tanggal' => $txDate]);
-
-                            if ($isBsj && !empty($pesTanggal)) {
-                                DB::table('pengiriman')
-                                    ->where('pesanan_id', $pesananId)
-                                    ->where('no_pengiriman', 'like', 'DO-CK-%')
-                                    ->update(['tanggal_pengiriman' => date('Y-m-d', strtotime($pesTanggal))]);
-                            }
-                        }
-
-                        $batchUp3 = ['divisi_id' => $kitchenDivId];
-                        if (isset($updatePayload3['tanggal'])) {
-                            $batchUp3['created_at'] = $txDate;
-                        }
-
-                        $bQuery3 = DB::table('stok_gudang_batch')
-                            ->where('gudang_id', $outletGudangId)
-                            ->where('barang_id', $pdet->produk_id);
-                        if (!empty($pdet->kode_produksi)) {
-                            $bQuery3->where('batch_number', 'like', "%{$pdet->kode_produksi}%");
-                        }
-                        if (!empty($pesananId)) {
-                            $bQuery3->where('batch_number', 'like', "%-{$pesananId}%");
-                        }
-                        $bQuery3->update($batchUp3);
-                        $affectedItems[] = ['barang_id' => $pdet->produk_id, 'gudang_id' => $outletGudangId, 'divisi_id' => $kitchenDivId];
-                    }
-                    continue;
-                }
-
-                // Catat transaksi transfer masuk jika belum ada
-                $qtyTransfer = floatval($pdet->qty);
-                $totalHpp    = floatval($pdet->hpp_total);
-                $hppPerUnit  = $qtyTransfer > 0 ? ($totalHpp / $qtyTransfer) : 0;
-
-                // Kurangi stok CK
-                $stokCk = DB::table('stok_gudang')
-                    ->where('gudang_id', $gudangCkId)
-                    ->where('barang_id', $pdet->produk_id)
-                    ->first();
-                if ($stokCk) {
-                    DB::table('stok_gudang')->where('id', $stokCk->id)->decrement('jumlah', min(floatval($stokCk->jumlah), $qtyTransfer));
-                }
-
-                $batchCk = StokGudangBatch::where('gudang_id', $gudangCkId)
-                    ->where('barang_id', $pdet->produk_id)
-                    ->where('batch_number', 'like', '%' . $pdet->kode_produksi . '%')
-                    ->first();
-                if ($batchCk) {
-                    $batchCk->increment('qty_keluar', $qtyTransfer);
-                    $batchCk->decrement('qty_sisa', min(floatval($batchCk->qty_sisa), $qtyTransfer));
-                    if ($batchCk->qty_sisa <= 0) $batchCk->is_habis = true;
-                    $batchCk->save();
-                }
-
-                // Transaksi keluar CK
-                TransaksiStok::create([
-                    'tanggal'          => $txDate,
-                    'tipe'             => 'keluar',
-                    'source_type'      => 'transfer_ck',
-                    'source_id'        => $pdet->produksi_id,
-                    'gudang_asal_id'   => $gudangCkId,
-                    'gudang_tujuan_id' => $outletGudangId,
-                    'divisi_tujuan_id' => $kitchenDivId,
-                    'barang_id'        => $pdet->produk_id,
-                    'qty'              => $qtyTransfer,
-                    'total_harga'      => $totalHpp,
-                    'created_by'       => 1,
-                ]);
-
-                // Tambah stok gudang outlet Kitchen
-                $stokOutlet = DB::table('stok_gudang')
-                    ->where('gudang_id', $outletGudangId)
-                    ->where('divisi_id', $kitchenDivId)
-                    ->where('barang_id', $pdet->produk_id)
-                    ->first();
-
-                if ($stokOutlet) {
-                    DB::table('stok_gudang')->where('id', $stokOutlet->id)->increment('jumlah', $qtyTransfer);
-                } else {
-                    DB::table('stok_gudang')->insert([
-                        'gudang_id' => $outletGudangId,
-                        'divisi_id' => $kitchenDivId,
-                        'barang_id' => $pdet->produk_id,
-                        'jumlah'    => $qtyTransfer,
-                    ]);
-                }
-
-                // Batch outlet
-                $supplierId = DB::table('suppliers')->value('id') ?? 1;
-                $batchNumber = 'TRANSFER-CK-' . $pdet->kode_produksi . '-' . $pesananId;
-                $existingBatch = StokGudangBatch::where('gudang_id', $outletGudangId)
-                    ->where('barang_id', $pdet->produk_id)
-                    ->where('batch_number', $batchNumber)
-                    ->first();
-
-                if ($existingBatch) {
-                    $existingBatch->divisi_id = $kitchenDivId;
-                    $existingBatch->save();
-                } else {
-                    StokGudangBatch::create([
-                        'gudang_id'           => $outletGudangId,
-                        'divisi_id'           => $kitchenDivId,
-                        'supplier_id'         => $supplierId,
-                        'barang_id'           => $pdet->produk_id,
-                        'pembelian_id'        => null,
-                        'pembelian_detail_id' => null,
-                        'batch_number'        => $batchNumber,
-                        'qty_masuk'           => $qtyTransfer,
-                        'qty_keluar'          => 0,
-                        'qty_sisa'            => $qtyTransfer,
-                        'harga_per_qty'       => $hppPerUnit,
-                        'is_habis'            => false,
-                    ]);
-                }
-
-                // Transaksi masuk ke outlet Kitchen
-                TransaksiStok::create([
-                    'tanggal'          => $txDate,
-                    'tipe'             => 'masuk',
-                    'source_type'      => 'transfer_ck',
-                    'source_id'        => $pdet->produksi_id,
-                    'gudang_asal_id'   => $gudangCkId,
-                    'gudang_tujuan_id' => $outletGudangId,
-                    'divisi_tujuan_id' => $kitchenDivId,
-                    'barang_id'        => $pdet->produk_id,
-                    'qty'              => $qtyTransfer,
-                    'total_harga'      => $totalHpp,
-                    'created_by'       => 1,
-                ]);
-
-                // Buat Pengiriman jika belum ada
-                $existingPengiriman = Pengiriman::where('pesanan_id', $pesananId)
-                    ->orWhere('no_pengiriman', 'DO-CK-' . $pdet->kode_produksi . '-' . $pesananId)
-                    ->first();
-                if (!$existingPengiriman) {
-                    try {
-                        $existingPengiriman = Pengiriman::firstOrCreate(
-                            ['no_pengiriman' => 'DO-CK-' . $pdet->kode_produksi . '-' . $pesananId],
-                            [
-                                'pesanan_id'         => $pesananId,
-                                'tanggal_pengiriman' => $txDate,
-                                'kurir'              => 'Internal CK Transfer',
-                                'status_pengiriman'  => 'Selesai',
-                            ]
-                        );
-                    } catch (\Exception $e) {
-                        $existingPengiriman = Pengiriman::where('pesanan_id', $pesananId)
-                            ->orWhere('no_pengiriman', 'DO-CK-' . $pdet->kode_produksi . '-' . $pesananId)
-                            ->first();
-                    }
-                } else {
-                    $existingPengiriman->update(['status_pengiriman' => 'Selesai']);
-                }
-
-                if ($existingPengiriman) {
-                    PengirimanDetail::firstOrCreate(
-                        ['pengiriman_id' => $existingPengiriman->id, 'barang_id' => $pdet->produk_id],
-                        ['qty_kirim' => $qtyTransfer]
-                    );
-                }
-
-                // Pastikan record di alokasi_produksi_pesanan ada
-                ProduksiPesanan::updateOrCreate(
-                    [
-                        'produksi_id' => $pdet->produksi_id,
-                        'pesanan_id'  => $pesananId,
-                        'produk_id'   => $pdet->produk_id,
-                    ],
-                    [
-                        'qty_alokasi'       => $qtyTransfer,
-                        'qty_terkirim'      => $qtyTransfer,
-                        'hpp_per_unit'      => $hppPerUnit,
-                        'total_hpp_alokasi' => $totalHpp,
-                    ]
-                );
-
-                DB::table('pesanan')->where('id', $pesananId)->update(['status_pesanan' => 'Selesai']);
-
-                $affectedItems[] = ['barang_id' => $pdet->produk_id, 'gudang_id' => $outletGudangId, 'divisi_id' => $kitchenDivId];
-                $affectedItems[] = ['barang_id' => $pdet->produk_id, 'gudang_id' => $gudangCkId, 'divisi_id' => null];
-            }
-
-            // 4. Sinkronkan ringkasan stok untuk seluruh item yang terpengaruh
-            $uniqueAffected = collect($affectedItems)->unique(function($item) {
-                return $item['barang_id'] . '-' . $item['gudang_id'] . '-' . ($item['divisi_id'] ?? 'null');
-            });
-
-            foreach ($uniqueAffected as $aff) {
-                \App\Models\StokGudang::reconcileStockSummary($aff['barang_id'], $aff['gudang_id'], $aff['divisi_id']);
-            }
-        } catch (\Exception $e) {
-            \Illuminate\Support\Facades\Log::warning('autoHealApprovedCkProductionTransfers error: ' . $e->getMessage() . ' in ' . $e->getFile() . ':' . $e->getLine());
+            return app(\App\Services\BsjTransferSyncService::class)->auditAndSync([
+                "execute"             => true,
+                "barang_id"           => $barangId ? (int) $barangId : null,
+                "gudang_id"           => $gudangId ? (int) $gudangId : null,
+                "divisi_id"           => $divisiId ? (int) $divisiId : null,
+                "create_backup"       => false,
+                "ensure_unique_index" => false,
+                "fix_pesanan_gudang"  => empty($barangId),
+            ]);
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::warning("autoHealApprovedCkProductionTransfers error: " . $e->getMessage() . " in " . $e->getFile() . ":" . $e->getLine());
+            return null;
         }
     }
 
@@ -4293,7 +3433,19 @@ class StokGudangController extends Controller
             // 1. Auto-clean orphaned transactions
             self::autoCleanOrphanMutations($barangId);
 
-            // 2. Auto-heal missing divisi in transaksi_stok
+            // 1b. Sinkronisasi ketat 1:1 transfer_ck (Central Kitchen & Cold Kitchen):
+            //     Hapus salah tujuan/tanpa approval/tanpa sumber/duplikat, koreksi qty approval, buat ulang mutasi hilang secara idempotent
+            $ckSyncReport = app(\App\Services\BsjTransferSyncService::class)->auditAndSync([
+                'execute'             => true,
+                'barang_id'           => $barangId ? (int) $barangId : null,
+                'gudang_id'           => $gudangId ? (int) $gudangId : null,
+                'divisi_id'           => $divisiId ? (int) $divisiId : null,
+                'create_backup'       => false,
+                'ensure_unique_index' => false,
+                'fix_pesanan_gudang'  => empty($barangId),
+            ]);
+
+            // 2. Auto-heal missing divisi in transaksi_stok (non-transfer_ck)
             self::autoHealMissingDivisiInTransaksiStok($barangId);
 
             // 2-POS. Auto-heal mutasi Penjualan POS disetujui / Moka import
@@ -4308,7 +3460,7 @@ class StokGudangController extends Controller
             // 3. Auto-heal SO prematur
             $this->autoHealPrematureDraftSoMutations($barangId);
 
-            // 4. Reconcile stok gudang
+            // 4. Reconcile stok gudang & HPP
             if ($barangId) {
                 MasterBarang::autoHealUnconvertedPembelianBatches($barangId);
                 \App\Models\StokGudang::reconcileStockSummary($barangId, $gudangId, $divisiId);
@@ -4318,15 +3470,116 @@ class StokGudangController extends Controller
                 \App\Models\StokGudang::reconcileStockSummary();
             }
 
+            $sum = $ckSyncReport['summary'] ?? [];
+            $delCnt = (int) ($sum['to_delete'] ?? 0);
+            $updCnt = (int) ($sum['to_update'] ?? 0);
+            $newCnt = (int) ($sum['to_create'] ?? 0);
+
+            $detailMsg = ($delCnt + $updCnt + $newCnt) > 0
+                ? " (Transfer CK/Cold Kitchen: {$delCnt} anomali dihapus, {$updCnt} qty dikoreksi, {$newCnt} mutasi hilang dibuat)."
+                : " (Transfer CK/Cold Kitchen sudah sinkron 100%, 0 baris diubah).";
+
             return response()->json([
                 'success' => true,
-                'message' => 'Buku Pembantu Persediaan berhasil disegarkan dan seluruh stok telah disinkronkan 100%.'
+                'message' => 'Buku Pembantu Persediaan berhasil disegarkan.' . $detailMsg,
+                'sync_summary' => $sum,
             ]);
         } catch (\Exception $e) {
             return response()->json([
                 'success' => false,
                 'message' => 'Gagal menyinkronkan data: ' . $e->getMessage()
             ], 500);
+        }
+    }
+
+    /**
+     * Halaman Audit Read-Only, Dry-Run, dan Rekonsiliasi Mutasi Transfer CK & Cold Kitchen (khusus Admin/Gudang).
+     * Memungkinkan audit, dry-run, backup, eksekusi koreksi historis, dan pemasangan unique index langsung dari browser tanpa SSH.
+     */
+    public function auditTransferCkPage(Request $request)
+    {
+        $user = auth()->user();
+        $isAllowed = $user && ($user->isSuperAdmin() || $user->username === 'superadmin' || $user->isGudang() || $user->canEditWoQty());
+        if (!$isAllowed) {
+            abort(403, 'Akses ditolak: Halaman Audit Transfer CK & Cold Kitchen hanya untuk Super Admin / Kepala Gudang / Kepala Outlet.');
+        }
+
+        $barangId = $request->filled('barang_id') ? (int) $request->barang_id : null;
+        $gudangId = $request->filled('gudang_id') ? (int) $request->gudang_id : null;
+        $divisiId = $request->filled('divisi_id') ? (int) $request->divisi_id : null;
+
+        $service = app(\App\Services\BsjTransferSyncService::class);
+        $report = $service->auditAndSync([
+            'execute'             => false,
+            'barang_id'           => $barangId,
+            'gudang_id'           => $gudangId,
+            'divisi_id'           => $divisiId,
+            'create_backup'       => false,
+            'ensure_unique_index' => false,
+            'fix_pesanan_gudang'  => true,
+        ]);
+
+        $hasUniqueIndex = !empty(DB::select("SHOW INDEX FROM transaksi_stok WHERE Key_name = 'uq_transaksi_stok_transfer_ck'"));
+        $gudangs = MasterGudang::orderBy('nama')->get();
+        $divisis = \App\Models\GudangDivisi::with('gudang')->orderBy('nama')->get();
+        $bsjItems = MasterBarang::where('is_bahan_setengah_jadi', 1)->orderBy('kode_barang')->get();
+
+        $executionResult = session('audit_execution_result');
+
+        return view('stok-gudang.audit-transfer-ck', compact(
+            'report',
+            'hasUniqueIndex',
+            'gudangs',
+            'divisis',
+            'bsjItems',
+            'barangId',
+            'gudangId',
+            'divisiId',
+            'executionResult'
+        ));
+    }
+
+    /**
+     * Eksekusi Backup + Koreksi Data Historis + Pasang Unique Index + Hitung Ulang Saldo & HPP.
+     */
+    public function executeAuditTransferCk(Request $request)
+    {
+        $user = auth()->user();
+        $isAllowed = $user && ($user->isSuperAdmin() || $user->username === 'superadmin' || $user->isGudang() || $user->canEditWoQty());
+        if (!$isAllowed) {
+            abort(403, 'Akses ditolak.');
+        }
+
+        if (!$request->boolean('confirm_execute')) {
+            return redirect()->back()->with('error', 'Harap centang kotak konfirmasi sebelum menjalankan eksekusi koreksi data historis.');
+        }
+
+        $barangId = $request->filled('barang_id') ? (int) $request->barang_id : null;
+        $gudangId = $request->filled('gudang_id') ? (int) $request->gudang_id : null;
+        $divisiId = $request->filled('divisi_id') ? (int) $request->divisi_id : null;
+
+        try {
+            $service = app(\App\Services\BsjTransferSyncService::class);
+            $result = $service->auditAndSync([
+                'execute'             => true,
+                'barang_id'           => $barangId,
+                'gudang_id'           => $gudangId,
+                'divisi_id'           => $divisiId,
+                'create_backup'       => true,
+                'ensure_unique_index' => true,
+                'fix_pesanan_gudang'  => true,
+            ]);
+
+            return redirect()
+                ->route('stok-gudang.buku-pembantu.audit-transfer-ck', array_filter([
+                    'barang_id' => $barangId,
+                    'gudang_id' => $gudangId,
+                    'divisi_id' => $divisiId,
+                ]))
+                ->with('success', 'Koreksi data historis selesai! Backup disimpan di tabel: ' . ($result['backup_table'] ?? '-'))
+                ->with('audit_execution_result', $result);
+        } catch (\Throwable $e) {
+            return redirect()->back()->with('error', 'Gagal menjalankan koreksi data historis: ' . $e->getMessage());
         }
     }
 }

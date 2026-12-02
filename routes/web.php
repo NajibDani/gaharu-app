@@ -414,6 +414,8 @@ Route::get('/resep/import/template', [ResepBtklBopController::class, 'importTemp
     Route::post('/stok-gudang/buku-pembantu/reset-pembelian', [StokGudangController::class, 'resetPembelianBarang'])->name('stok-gudang.buku-pembantu.reset-pembelian');
     Route::post('/stok-gudang/buku-pembantu/reset-permintaan', [StokGudangController::class, 'resetPermintaanBarang'])->name('stok-gudang.buku-pembantu.reset-permintaan');
     Route::post('/stok-gudang/buku-pembantu/netralisir-minus', [StokGudangController::class, 'netralisirStokMinus'])->name('stok-gudang.buku-pembantu.netralisir-minus');
+    Route::get('/stok-gudang/buku-pembantu/audit-transfer-ck', [StokGudangController::class, 'auditTransferCkPage'])->name('stok-gudang.buku-pembantu.audit-transfer-ck');
+    Route::post('/stok-gudang/buku-pembantu/audit-transfer-ck/execute', [StokGudangController::class, 'executeAuditTransferCk'])->name('stok-gudang.buku-pembantu.audit-transfer-ck.execute');
 
     Route::prefix('laporan')->name('laporan.')->group(function () {
         Route::get('/stok-gudang', [LaporanPersediaanController::class, 'stokGudang'])->name('stok-gudang');
