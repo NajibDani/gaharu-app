@@ -280,12 +280,42 @@
                                 @endif
                             </td>
                             <td>{{ \Carbon\Carbon::parse($item->tanggal)->format('d M Y') }}</td>
-                            <td>{{ $item->supplier->nama ?? '-' }}</td>
+                            @php
+                                $isKejingga = str_starts_with($item->kode_pembelian ?? '', 'PB-KJG-');
+                                $suppliersInPo = $item->details->map(fn($d) => $d->supplier->nama ?? null)->filter()->unique()->values();
+                                $ketBersih = $item->keterangan_bersih;
+                                $divisiItem = $item->divisi;
+                            @endphp
+                            <td>
+                                @if($suppliersInPo->count() > 1)
+                                    <span class="badge bg-info text-white" style="font-size:10.5px;" title="{{ $suppliersInPo->implode(', ') }}">
+                                        Multi Supplier ({{ $suppliersInPo->count() }})
+                                    </span>
+                                    <div class="text-muted small mt-1" style="font-size:11px; line-height:1.25;">
+                                        {{ \Illuminate\Support\Str::limit($suppliersInPo->implode(', '), 32) }}
+                                    </div>
+                                @elseif($suppliersInPo->count() === 1)
+                                    {{ $suppliersInPo->first() }}
+                                @elseif($item->supplier)
+                                    {{ $item->supplier->nama }}
+                                @elseif($isKejingga)
+                                    <span class="badge bg-secondary" style="font-size:10.5px;">Draft Permintaan</span>
+                                @else
+                                    -
+                                @endif
+                            </td>
                             <td>{{ $item->gudang->nama ?? '-' }}</td>
                             <td>
-                                @if($item->keterangan)
-                                    <span class="text-dark small" title="{{ $item->keterangan }}">{{ \Illuminate\Support\Str::limit($item->keterangan, 35) }}</span>
-                                @else
+                                @if($divisiItem)
+                                    <div class="{{ $ketBersih ? 'mb-1' : '' }}">
+                                        <span class="badge bg-light text-dark border" style="font-size:10.5px;">
+                                            <i class="bi bi-geo-alt-fill text-primary me-1"></i>{{ $divisiItem->nama }}
+                                        </span>
+                                    </div>
+                                @endif
+                                @if($ketBersih)
+                                    <span class="text-dark small" title="{{ $ketBersih }}">{{ \Illuminate\Support\Str::limit($ketBersih, 35) }}</span>
+                                @elseif(!$divisiItem)
                                     <span class="text-muted small">—</span>
                                 @endif
                             </td>
@@ -327,7 +357,8 @@
                                     <span class="badge bg-secondary" style="font-size:11px;">Dibatalkan</span>
                                 @elseif($item->metode_pembayaran)
                                     @php
-                                        $labelMetode = match($item->metode_pembayaran) {
+                                        $metodeAktual = $item->metode_pembayaran_aktual;
+                                        $labelMetode = match($metodeAktual) {
                                             'cash', 'cod'          => ['text' => 'Cash', 'class' => 'bg-success text-white'],
                                             'petty_cash'           => ['text' => 'Petty Cash', 'class' => 'bg-success text-white'],
                                             'transfer_bca'         => ['text' => 'Transfer BCA', 'class' => 'bg-primary text-white'],

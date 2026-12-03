@@ -55,7 +55,7 @@ class PembelianController extends Controller
         $roleName = $user?->role?->nama ?? '';
         $isSuperAdmin = $user && $user->isSuperAdmin();
 
-        $query = Pembelian::with(['supplier', 'gudang', 'user', 'details.barang']);
+        $query = Pembelian::with(['supplier', 'gudang', 'user', 'details.barang', 'details.supplier', 'pembayaran']);
 
         // Hak Akses Role: User Kepala Gudang hanya dapat melihat PBK yang masuk ke Gudang Utama saja.
         // PBK Gudang KeJingga hanya bisa diakses oleh Superadmin.
@@ -127,7 +127,8 @@ class PembelianController extends Controller
         $pembelian = $query->paginate(10)->withQueryString();
 
         $dataPembayaran = $pembelian->mapWithKeys(function ($item) {
-            $label = match($item->metode_pembayaran) {
+            $metodeAktual = $item->metode_pembayaran_aktual;
+            $label = match($metodeAktual) {
                 'cash', 'cod'          => 'Cash',
                 'petty_cash'           => 'Petty Cash',
                 'transfer_bca'         => 'Transfer BCA',
@@ -138,19 +139,29 @@ class PembelianController extends Controller
                                           : 'DP ' . $item->persen_dp . '%',
                 default                => '-',
             };
+
+            $suppliersInPo = $item->details->map(fn($d) => $d->supplier->nama ?? null)->filter()->unique()->values();
+            if ($suppliersInPo->count() > 1) {
+                $supplierNama = 'Multi Supplier (' . $suppliersInPo->implode(', ') . ')';
+            } elseif ($suppliersInPo->count() === 1) {
+                $supplierNama = $suppliersInPo->first();
+            } else {
+                $supplierNama = $item->supplier->nama ?? '-';
+            }
+
             return [$item->id => [
                 'id'                  => $item->id,
                 'kode'                => $item->kode_pembelian,
                 'supplier_id'         => $item->supplier_id,
-                'supplier_nama'       => $item->supplier->nama ?? '-',
+                'supplier_nama'       => $supplierNama,
                 'gudang_id'           => $item->gudang_id,
                 'gudang_nama'         => $item->gudang->nama ?? '-',
                 'tanggal'             => \Carbon\Carbon::parse($item->tanggal)->format('d M Y'),
                 'tanggal_raw'         => \Carbon\Carbon::parse($item->tanggal)->format('Y-m-d'),
-                'keterangan'          => $item->keterangan ?? '',
+                'keterangan'          => $item->keterangan_bersih ?? '',
                 'tax_service'         => (float) ($item->tax_service ?? 0),
                 'total'               => (float) $item->total,
-                'metode'              => $item->metode_pembayaran,
+                'metode'              => $metodeAktual,
                 'metode_pelunasan'    => $item->metode_pelunasan,
                 'label'               => $label,
                 'persen_dp'           => $item->persen_dp,
@@ -161,7 +172,7 @@ class PembelianController extends Controller
                 'kekurangan'          => (float) ($item->kekurangan_pembayaran ?? ($item->is_lunas ? 0 : $item->total)),
                 'tanggal_jatuh_tempo' => $item->tanggal_jatuh_tempo ? \Carbon\Carbon::parse($item->tanggal_jatuh_tempo)->format('d M Y') : null,
                 'tanggal_pelunasan'   => $item->tanggal_pelunasan ? \Carbon\Carbon::parse($item->tanggal_pelunasan)->format('d M Y') : null,
-                'catatan'             => $item->catatan_pembayaran,
+                'catatan'             => $item->catatan_pembayaran_bersih,
                 'dicatat_pada'        => $item->dicatat_pada,
                 'details'             => $item->details->map(function ($d) {
                     $bItem = $d->barang;

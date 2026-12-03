@@ -128,11 +128,74 @@ class Pembelian extends Model
         if (preg_match('/\[(?:via\s+)?([A-Za-z0-9_\s]+)\]/i', $catatan, $matches)) {
             return trim($matches[1]);
         }
-        $bayar = $this->pembayaran()->where('kategori_pembayaran', 'pembelian')->where('metode_pembayaran', 'not like', '%Pelunasan%')->latest()->first();
+        $bayar = $this->relationLoaded('pembayaran')
+            ? $this->pembayaran
+                ->where('kategori_pembayaran', 'pembelian')
+                ->filter(fn($p) => !str_contains(strtolower((string) $p->metode_pembayaran), 'pelunasan'))
+                ->sortByDesc('id')
+                ->first()
+            : $this->pembayaran()->where('kategori_pembayaran', 'pembelian')->where('metode_pembayaran', 'not like', '%Pelunasan%')->latest()->first();
         if ($bayar && !empty($bayar->metode_pembayaran)) {
             return $bayar->metode_pembayaran;
         }
         return strtoupper((string) ($this->attributes['metode_pembayaran'] ?? ''));
+    }
+
+    /**
+     * Accessor kode metode pembayaran aktual (cash, petty_cash, transfer_bca, transfer_bri, tempo, termin, dp, cod).
+     * Mengatasi enum database yang menyimpan semua pembayaran langsung sebagai 'cod'.
+     */
+    public function getMetodePembayaranAktualAttribute(): ?string
+    {
+        $raw = $this->attributes['metode_pembayaran'] ?? null;
+        if (empty($raw)) {
+            return null;
+        }
+        if (in_array($raw, ['dp', 'termin', 'tempo'], true)) {
+            return $raw;
+        }
+
+        $detail = strtolower((string) ($this->getMetodePembayaranDetailAttribute() ?? ''));
+        if ($detail !== '') {
+            if (str_contains($detail, 'bri')) return 'transfer_bri';
+            if (str_contains($detail, 'bca')) return 'transfer_bca';
+            if (str_contains($detail, 'petty')) return 'petty_cash';
+            if (str_contains($detail, 'cash') || str_contains($detail, 'tunai')) return 'cash';
+        }
+
+        return $raw;
+    }
+
+    /**
+     * Accessor catatan pembayaran tanpa prefix tag internal seperti [transfer_bca].
+     */
+    public function getCatatanPembayaranBersihAttribute(): ?string
+    {
+        $catatan = trim((string) ($this->attributes['catatan_pembayaran'] ?? ''));
+        if ($catatan === '') {
+            return null;
+        }
+        $cleaned = trim((string) preg_replace('/^\[(?:cash|petty_cash|transfer_bca|transfer_bri|tempo|termin|dp|cod)\]\s*/i', '', $catatan));
+        return $cleaned !== '' ? $cleaned : null;
+    }
+
+    /**
+     * Accessor keterangan bersih (mengekstrak field 'note' jika keterangan menyimpan JSON metadata seperti {"divisi_id":4}).
+     */
+    public function getKeteranganBersihAttribute(): ?string
+    {
+        $keterangan = trim((string) ($this->attributes['keterangan'] ?? ''));
+        if ($keterangan === '') {
+            return null;
+        }
+        if (str_starts_with($keterangan, '{')) {
+            $decoded = json_decode($keterangan, true);
+            if (is_array($decoded)) {
+                $note = trim((string) ($decoded['note'] ?? ''));
+                return $note !== '' ? $note : null;
+            }
+        }
+        return $keterangan;
     }
 
     /*
