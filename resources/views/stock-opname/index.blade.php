@@ -576,7 +576,7 @@ function renderDetailOpname(data) {
 
     if (data.status === 'draft') {
         approveButton = `
-            <button type="button" class="btn btn-outline-primary fw-semibold me-2" onclick="refreshStokOpname(${data.id})" id="btnRefreshStok_${data.id}">
+            <button type="button" class="btn btn-outline-primary fw-semibold me-2" onclick="refreshStokOpname(${data.id}, 'draft', '${data.tanggal}')" id="btnRefreshStok_${data.id}">
                 <i class="bi bi-arrow-clockwise me-1"></i> Refresh / Sinkronkan Stok
             </button>
             <a href="/stock-opname/${data.id}/edit" class="btn btn-warning text-dark fw-bold me-2">
@@ -595,19 +595,24 @@ function renderDetailOpname(data) {
                 </button>
             </form>
         `;
-    } else if (data.status === 'approved' && data.is_superadmin) {
+    } else if (data.status === 'approved') {
         approveButton = `
-            <a href="/stock-opname/${data.id}/edit" class="btn btn-warning text-dark fw-bold me-2">
-                <i class="bi bi-pencil-square me-1"></i>
-                Edit Stock Opname (Super Admin)
-            </a>
-            <form action="/stock-opname/${data.id}" method="POST" class="d-inline" onsubmit="return confirm('Apakah Anda yakin ingin menghapus Stock Opname ${data.kode_opname}? Seluruh efek penyesuaian stok, FIFO, dan jurnal terkait akan di-rollback kembali ke kondisi sebelum opname.')">
-                <input type="hidden" name="_token" value="${csrfToken}">
-                <input type="hidden" name="_method" value="DELETE">
-                <button type="submit" class="btn btn-danger text-white fw-bold">
-                    <i class="bi bi-trash me-1"></i> Hapus & Rollback Stock
-                </button>
-            </form>
+            <button type="button" class="btn btn-outline-primary fw-semibold me-2" onclick="refreshStokOpname(${data.id}, 'approved', '${data.tanggal}')" id="btnRefreshStok_${data.id}">
+                <i class="bi bi-arrow-clockwise me-1"></i> Refresh Mutasi Stok
+            </button>
+            ${data.is_superadmin ? `
+                <a href="/stock-opname/${data.id}/edit" class="btn btn-warning text-dark fw-bold me-2">
+                    <i class="bi bi-pencil-square me-1"></i>
+                    Edit Stock Opname (Super Admin)
+                </a>
+                <form action="/stock-opname/${data.id}" method="POST" class="d-inline" onsubmit="return confirm('Apakah Anda yakin ingin menghapus Stock Opname ${data.kode_opname}? Seluruh efek penyesuaian stok, FIFO, dan jurnal terkait akan di-rollback kembali ke kondisi sebelum opname.')">
+                    <input type="hidden" name="_token" value="${csrfToken}">
+                    <input type="hidden" name="_method" value="DELETE">
+                    <button type="submit" class="btn btn-danger text-white fw-bold">
+                        <i class="bi bi-trash me-1"></i> Hapus & Rollback Stock
+                    </button>
+                </form>
+            ` : ''}
         `;
     }
 
@@ -633,8 +638,8 @@ function renderDetailOpname(data) {
                 <small class="text-muted">Status</small>
                 <div class="mt-1 d-flex align-items-center gap-2">
                     ${statusBadge}
-                    ${data.status === 'draft' ? `
-                        <button type="button" class="btn btn-sm btn-outline-primary py-0 px-2 rounded-pill" onclick="refreshStokOpname(${data.id})" title="Refresh stok sistem dengan data gudang terkini" style="font-size: 0.75rem;">
+                    ${(data.status === 'draft' || data.status === 'approved') ? `
+                        <button type="button" class="btn btn-sm btn-outline-primary py-0 px-2 rounded-pill" id="btnRefreshStokPill_${data.id}" onclick="refreshStokOpname(${data.id}, '${data.status}', '${data.tanggal}')" title="Refresh mutasi stok sistem sampai tanggal ${data.tanggal}" style="font-size: 0.75rem;">
                             <i class="bi bi-arrow-clockwise me-1"></i>Refresh
                         </button>
                     ` : ''}
@@ -962,17 +967,40 @@ function applyOpnameModalFilterSort() {
     });
 }
 
-function refreshStokOpname(id) {
-    if (!confirm('Apakah Anda yakin ingin memperbarui dan menyinkronkan stok sistem dengan kondisi data gudang terkini?')) {
+function refreshStokOpname(id, status = 'draft', tanggal = '') {
+    const tanggalInfo = tanggal ? ` per tanggal ${tanggal}` : ' per tanggal SO';
+    const confirmMsg = status === 'approved'
+        ? `Apakah Anda yakin ingin me-refresh mutasi stok sistem${tanggalInfo}? Stok sistem akan disinkronkan hanya sampai transaksi terakhir pada tanggal SO (${tanggal || 'tanggal SO'}), lalu mutasi stok, FIFO, dan jurnal Stock Opname ini akan disesuaikan ulang.`
+        : `Apakah Anda yakin ingin memperbarui dan menyinkronkan stok sistem${tanggalInfo}? Stok sistem akan disinkronkan sampai transaksi terakhir pada tanggal SO.`;
+
+    if (!confirm(confirmMsg)) {
         return;
     }
 
     let btn = document.getElementById(`btnRefreshStok_${id}`);
+    let pillBtn = document.getElementById(`btnRefreshStokPill_${id}`);
     let originalHtml = btn ? btn.innerHTML : '';
+    let originalPillHtml = pillBtn ? pillBtn.innerHTML : '';
+
     if (btn) {
         btn.disabled = true;
         btn.innerHTML = `<span class="spinner-border spinner-border-sm me-1" role="status" aria-hidden="true"></span> Memperbarui...`;
     }
+    if (pillBtn) {
+        pillBtn.disabled = true;
+        pillBtn.innerHTML = `<span class="spinner-border spinner-border-sm me-1" role="status" aria-hidden="true"></span>Refresh...`;
+    }
+
+    const restoreButtons = () => {
+        if (btn) {
+            btn.disabled = false;
+            btn.innerHTML = originalHtml;
+        }
+        if (pillBtn) {
+            pillBtn.disabled = false;
+            pillBtn.innerHTML = originalPillHtml;
+        }
+    };
 
     let csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '{{ csrf_token() }}';
 
@@ -1009,27 +1037,16 @@ function refreshStokOpname(id) {
                         `;
                     }
                 })
-                .finally(() => {
-                    if (btn) {
-                        btn.disabled = false;
-                        btn.innerHTML = originalHtml;
-                    }
-                });
+                .finally(restoreButtons);
         } else {
             alert(res.message || 'Gagal memperbarui stok.');
-            if (btn) {
-                btn.disabled = false;
-                btn.innerHTML = originalHtml;
-            }
+            restoreButtons();
         }
     })
     .catch(err => {
         console.error(err);
         alert(err.message || 'Terjadi kesalahan saat memperbarui stok.');
-        if (btn) {
-            btn.disabled = false;
-            btn.innerHTML = originalHtml;
-        }
+        restoreButtons();
     });
 }
 </script>

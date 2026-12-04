@@ -732,7 +732,7 @@ class StockOpnameController extends Controller
 
     /*
     |--------------------------------------------------------------------------
-    | REFRESH / SINKRONKAN STOK SISTEM (DRAFT ONLY)
+    | REFRESH / SINKRONKAN STOK SISTEM (DRAFT & APPROVED)
     |--------------------------------------------------------------------------
     */
 
@@ -742,15 +742,23 @@ class StockOpnameController extends Controller
         @set_time_limit(300);
 
         $opname = StockOpname::with('details')->findOrFail($id);
+        $isApproved = $opname->status === 'approved';
+        $tanggalSo = $opname->tanggal ? date('Y-m-d', strtotime($opname->tanggal)) : date('Y-m-d');
 
-        if ($opname->status !== 'draft') {
+        if (!in_array($opname->status, ['draft', 'approved'], true)) {
+            $errMsg = 'Status Stock Opname tidak valid untuk diperbarui.';
             if ($request->expectsJson() || $request->ajax()) {
-                return response()->json([
-                    'success' => false,
-                    'message' => 'Stock Opname yang sudah diapprove tidak dapat diperbarui.'
-                ], 422);
+                return response()->json(['success' => false, 'message' => $errMsg], 422);
             }
-            return back()->with('error', 'Stock Opname yang sudah diapprove tidak dapat diperbarui.');
+            return back()->with('error', $errMsg);
+        }
+
+        if ($isApproved && \App\Models\Journal::isPeriodClosed($tanggalSo)) {
+            $errMsg = 'Periode akuntansi tanggal ' . date('d/m/Y', strtotime($tanggalSo)) . ' sudah ditutup buku sehingga mutasi Stock Opname tidak dapat di-refresh.';
+            if ($request->expectsJson() || $request->ajax()) {
+                return response()->json(['success' => false, 'message' => $errMsg], 422);
+            }
+            return back()->with('error', $errMsg);
         }
 
         DB::beginTransaction();
@@ -761,7 +769,13 @@ class StockOpnameController extends Controller
             $gudangId = $opname->gudang_id;
             $divisiId = $opname->divisi_id;
 
-            \App\Models\StokGudang::reconcileStockSummary(null, $gudangId, $divisiId);
+            // Jika SO sudah di-approve, revert dulu efek mutasi/FIFO/jurnal milik SO ini
+            // agar perhitungan stok sistem per tanggal SO (cut-off 23:59:59) murni dari transaksi sebelum/pada hari SO.
+            if ($isApproved) {
+                $this->revertApprovalEffects($opname);
+            } else {
+                \App\Models\StokGudang::reconcileStockSummary(null, $gudangId, $divisiId);
+            }
 
             // Bersihkan item non-bahan baku / non-BSJ / non-operational yang mungkin sebelumnya tersimpan di draft SO
             StockOpnameDetail::where('stock_opname_id', $opname->id)
@@ -1037,9 +1051,19 @@ class StockOpnameController extends Controller
                 }
             }
 
+            // Jika SO sudah approved, terapkan ulang efek mutasi stok, FIFO, dan jurnal sesuai selisih terbaru per tanggal SO
+            if ($isApproved) {
+                $opname->load(['details.barang', 'gudang', 'divisi']);
+                $this->executeApprovalEffects($opname);
+                $opname->update(['status' => 'approved']);
+            }
+
             DB::commit();
 
-            $msg = "Stok sistem berhasil diperbarui. ($updatedCount barang disinkronkan" . ($addedCount > 0 ? ", $addedCount barang baru ditambahkan" : "") . ")";
+            $tanggalLabel = date('d/m/Y', strtotime($tanggalSo));
+            $msg = $isApproved
+                ? "Mutasi stok sistem per tanggal {$tanggalLabel} berhasil diperbarui dan disinkronkan ulang ke stok gudang, FIFO, & jurnal. ($updatedCount barang disinkronkan" . ($addedCount > 0 ? ", $addedCount barang baru ditambahkan" : "") . ")"
+                : "Stok sistem per tanggal {$tanggalLabel} berhasil diperbarui. ($updatedCount barang disinkronkan" . ($addedCount > 0 ? ", $addedCount barang baru ditambahkan" : "") . ")";
 
             if ($request->expectsJson() || $request->ajax()) {
                 return response()->json([

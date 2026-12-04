@@ -447,15 +447,25 @@
 
     </div>
 
-    @elseif($stockOpname->status == 'approved' && $isSuperAdmin)
+    @elseif($stockOpname->status == 'approved')
 
     <div class="mt-4 d-flex gap-2 align-items-center">
 
+        <form action="{{ route('stock-opname.refresh-stok', $stockOpname->id) }}" method="POST" class="d-inline" onsubmit="return confirm('Apakah Anda yakin ingin me-refresh mutasi stok sistem per tanggal {{ \Carbon\Carbon::parse($stockOpname->tanggal)->format('d M Y') }}? Stok sistem akan disinkronkan sampai transaksi terakhir di tanggal SO, lalu mutasi stok, FIFO, dan jurnal Stock Opname ini akan disesuaikan ulang.')">
+            @csrf
+            <button type="submit" class="btn btn-outline-primary fw-semibold">
+                <i class="bi bi-arrow-clockwise me-1"></i>
+                Refresh Mutasi Stok
+            </button>
+        </form>
+
+        @if($isSuperAdmin)
         <a href="{{ route('stock-opname.edit', $stockOpname->id) }}"
            class="btn btn-warning text-dark fw-bold">
             <i class="bi bi-pencil-square me-1"></i>
             Edit Stock Opname (Super Admin)
         </a>
+        @endif
 
     </div>
 
