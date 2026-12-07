@@ -2422,7 +2422,7 @@
                 const overrideCheckbox = document.getElementById('batchOverrideStok');
                 const isOverridden = overrideCheckbox ? overrideCheckbox.checked : false;
 
-                const canApproveBatch = (!hasMissingResep && (!hasDefisit || isOverridden));
+                const canApproveBatch = !hasMissingResep;
 
                 if (submitBtn) {
                     submitBtn.disabled = !canApproveBatch;

@@ -344,7 +344,7 @@ class CentralKitchenProductionController extends Controller
             $wo->total_jenis_bahan = count($rekapBahanList);
             $wo->total_bahan_kurang = $totalBahanKurang;
             $wo->total_bahan_cukup = $totalBahanCukup;
-            $wo->can_approve = !$hasMissingResep && $isBahanSufficient;
+            $wo->can_approve = !$hasMissingResep;
 
             // Cek status pengiriman pesanan terkait Work Order ini
             $pesananIds = $wo->details->pluck('pesanan_id')->filter()->unique();
@@ -703,7 +703,7 @@ class CentralKitchenProductionController extends Controller
             $prod->produk_tanpa_resep = $produkTanpaResep;
             $prod->is_bahan_sufficient = $isBahanSufficient;
             $prod->defisit_bahan = $defisitBahan;
-            $prod->can_approve = !$hasMissingResep && $isBahanSufficient;
+            $prod->can_approve = !$hasMissingResep;
 
             // Status pengiriman pesanan terkait produksi ini
             $isTerkirim = false;
@@ -891,22 +891,42 @@ class CentralKitchenProductionController extends Controller
                 $qtyMap[$produk_id] = floatval($request->qty_rencana[$key] ?? 0);
             }
 
-            // Cek ketersediaan bahan baku di Gudang Central Kitchen untuk seluruh item pesanan
+            // Hitung kebutuhan produksi bersih setelah memprioritaskan stok BSJ yang tersedia di Gudang CK
             $isBahanCukup = true;
+            $qtyProduksiMap = [];
+            $stokTerpakaiNotes = [];
+
             foreach ($pesanan->details as $pd) {
-                $qty = isset($qtyMap[$pd->produk_id]) && $qtyMap[$pd->produk_id] > 0 
-                    ? $qtyMap[$pd->produk_id] 
+                $qtyOrder = isset($qtyMap[$pd->produk_id]) && $qtyMap[$pd->produk_id] > 0
+                    ? $qtyMap[$pd->produk_id]
                     : floatval($pd->qty);
 
-                if ($qty <= 0) continue;
+                if ($qtyOrder <= 0) {
+                    $qtyProduksiMap[$pd->produk_id] = 0;
+                    continue;
+                }
+
+                $stokBsjCk = max(0, floatval(StokGudang::where('gudang_id', $gudangCkId)->where('barang_id', $pd->produk_id)->sum('jumlah') ?? 0));
+                $pakaiStok = min($qtyOrder, $stokBsjCk);
+                $qtyKurang = max(0, $qtyOrder - $pakaiStok);
+                $qtyProduksiMap[$pd->produk_id] = $qtyKurang;
+
+                if ($pakaiStok > 0) {
+                    $namaProd = $pd->produk->nama ?? ('Produk #' . $pd->produk_id);
+                    $stokTerpakaiNotes[] = "{$namaProd}: pakai stok CK {$pakaiStok}, produksi {$qtyKurang}";
+                }
+
+                if ($qtyKurang <= 0) {
+                    continue;
+                }
 
                 $produk = MasterBarang::with(['resep.bahan', 'resepBtklBop'])->find($pd->produk_id);
                 if ($produk && $produk->resep) {
                     $outputQtyResep = ($produk->resepBtklBop && floatval($produk->resepBtklBop->output_qty) > 0) ? floatval($produk->resepBtklBop->output_qty) : 1;
-                    $batchCount = $qty / $outputQtyResep;
+                    $batchCount = $qtyKurang / $outputQtyResep;
                     foreach ($produk->resep as $resep) {
                         $kebutuhan = floatval($resep->qty_bahan) * $batchCount;
-                        $stok = floatval(StokGudang::where('gudang_id', $gudangCkId)->where('barang_id', $resep->bahan_id)->value('jumlah') ?? 0);
+                        $stok = floatval(StokGudang::where('gudang_id', $gudangCkId)->where('barang_id', $resep->bahan_id)->sum('jumlah') ?? 0);
                         if ($stok < $kebutuhan) {
                             $isBahanCukup = false;
                             break 2;
@@ -915,25 +935,32 @@ class CentralKitchenProductionController extends Controller
                 }
             }
 
+            $catatanDefault = $isBahanCukup ? 'Bahan baku mencukupi di Gudang CK' : 'Bahan baku kurang, tetap dapat diproduksi/disetujui';
+            if (!empty($stokTerpakaiNotes)) {
+                $catatanDefault .= ' | Prioritas Stok CK: ' . implode('; ', $stokTerpakaiNotes);
+            }
+
             $wo = WorkOrder::create([
                 'kode_wo'    => 'WO-CK-' . date('Ymd') . '-' . strtoupper(bin2hex(random_bytes(3))),
                 'tanggal_wo' => now(),
-                'status_wo'  => $isBahanCukup ? 'Diproses' : 'Draft',
-                'catatan'    => $request->catatan ?: ($pesanan->catatan ?: ($isBahanCukup ? 'Bahan baku mencukupi di Gudang CK' : 'Bahan baku kurang, menunggu permintaan')),
+                'status_wo'  => 'Diproses',
+                'catatan'    => $request->catatan ?: ($pesanan->catatan ?: $catatanDefault),
                 'created_by' => auth()->id(),
             ]);
 
-            // Masukkan SELURUH item pesanan ke dalam Work Order Detail agar tidak ada item yang hilang
+            // Masukkan item pesanan ke dalam Work Order Detail sesuai kekurangan produksi
             foreach ($pesanan->details as $pd) {
-                $qty = isset($qtyMap[$pd->produk_id]) && $qtyMap[$pd->produk_id] > 0 
-                    ? $qtyMap[$pd->produk_id] 
-                    : floatval($pd->qty);
+                $qtyRencana = $qtyProduksiMap[$pd->produk_id] ?? (
+                    isset($qtyMap[$pd->produk_id]) && $qtyMap[$pd->produk_id] > 0
+                        ? $qtyMap[$pd->produk_id]
+                        : floatval($pd->qty)
+                );
 
                 WorkOrderDetail::create([
                     'work_order_id' => $wo->id,
                     'pesanan_id'    => $pesanan->id,
                     'produk_id'     => $pd->produk_id,
-                    'qty_rencana'   => $qty,
+                    'qty_rencana'   => $qtyRencana,
                 ]);
             }
 
@@ -1425,26 +1452,6 @@ class CentralKitchenProductionController extends Controller
                 if (!$hasResep) {
                     throw new \Exception("Approval belum dapat dilakukan: Menu '{$produk->nama}' belum memiliki formulasi resep. Silakan isi resep terlebih dahulu di menu Resep.");
                 }
-
-                // Cek ketersediaan bahan jika BUKAN override persetujuan oleh Super Admin
-                if (!$isOverrideStok) {
-                    $resepBtkl = $produk ? ($produk->resepBtklBop ?: \App\Models\ResepBtklBop::where('produk_id', $produkId)->first()) : null;
-                    $outputQtyResep = ($resepBtkl && floatval($resepBtkl->output_qty) > 0) ? floatval($resepBtkl->output_qty) : 1;
-                    $batchCount = $qtyHasil / $outputQtyResep;
-
-                    $resepId = $produk->resep_id ?: ($resepBtkl ? $resepBtkl->id : null);
-                    $resepItems = $resepId ? ResepBahanBaku::where('resep_id', $resepId)->with(['bahan', 'alternatif.bahan'])->get() : collect();
-                    foreach ($resepItems as $item) {
-                        $qtyButuh = floatval($item->qty_bahan) * $batchCount;
-                        
-                        $avail = $fifoService->checkBahanAvailability($item, $qtyButuh, $gudangCkId);
-                        if (!$avail['sufficient']) {
-                            $namaBahan = $avail['nama'];
-                            $stokBahan = $avail['stok'];
-                            throw new \Exception("Approval belum dapat dilakukan: Stok bahan baku {$namaBahan} di Gudang Central Kitchen belum mencukupi (Tersedia: {$stokBahan}, Dibutuhkan: {$qtyButuh}). Silakan lakukan permintaan bahan atau gunakan persetujuan override stok (Super Admin).");
-                        }
-                    }
-                }
             }
 
             // Bersihkan draft produksi sebelumnya jika ada untuk pesanan ini agar tidak ada duplikasi draft setelah approve
@@ -1486,6 +1493,7 @@ class CentralKitchenProductionController extends Controller
                 }
 
                 $totalBbbProduk = 0;
+                $fifoBreakdownProduk = [];
                 $resepBtkl = $produk ? ($produk->resepBtklBop ?: \App\Models\ResepBtklBop::where('produk_id', $produkId)->first()) : null;
                 $outputQtyResep = ($resepBtkl && floatval($resepBtkl->output_qty) > 0) ? floatval($resepBtkl->output_qty) : 1;
                 $batchCount = $qtyHasil / $outputQtyResep;
@@ -1499,11 +1507,19 @@ class CentralKitchenProductionController extends Controller
                         $resolved = $fifoService->resolveAlternativeBahan($item, $qtyButuh, $gudangCkId);
                         $resolvedBahanId = $resolved['bahan_id'];
 
-                        $fifoResult = $fifoService->consumeFIFO($resolvedBahanId, $qtyButuh, $gudangCkId, $isOverrideStok);
+                        $fifoResult = $fifoService->consumeFIFO($resolvedBahanId, $qtyButuh, $gudangCkId, true);
 
                         $hppBahan = 0;
                         foreach ($fifoResult as $layer) {
                             $hppBahan += floatval($layer['qty_keluar']) * floatval($layer['harga_per_qty']);
+                            if (!empty($layer['batch_id'])) {
+                                $fifoBreakdownProduk[] = [
+                                    'barang_id'     => $resolvedBahanId,
+                                    'batch_id'      => $layer['batch_id'],
+                                    'qty_keluar'    => floatval($layer['qty_keluar']),
+                                    'harga_per_qty' => floatval($layer['harga_per_qty']),
+                                ];
+                            }
                         }
                         $totalBbbProduk += $hppBahan;
 
@@ -1540,14 +1556,18 @@ class CentralKitchenProductionController extends Controller
                 $hppKeseluruhan = $totalBbbProduk + $totalBtklBop;
                 $hppPerUnit     = $qtyHasil > 0 ? ($hppKeseluruhan / $qtyHasil) : 0;
 
-                DB::table('produksi_detail')->insert([
+                $detailPayload = [
                     'produksi_id' => $produksiId,
                     'produk_id'   => $produkId,
                     'qty'         => $qtyHasil,
                     'hpp_total'   => $hppKeseluruhan,
                     'created_at'  => now(),
                     'updated_at'  => now(),
-                ]);
+                ];
+                if (\Illuminate\Support\Facades\Schema::hasColumn('produksi_detail', 'fifo_breakdown')) {
+                    $detailPayload['fifo_breakdown'] = json_encode($fifoBreakdownProduk);
+                }
+                DB::table('produksi_detail')->insert($detailPayload);
 
                 // Tambah stok ke Gudang Central Kitchen
                 $stokBarangJadi = StokGudang::where('gudang_id', $gudangCkId)->where('barang_id', $produkId)->first();
@@ -2301,25 +2321,6 @@ class CentralKitchenProductionController extends Controller
                 if (!$hasResep) {
                     throw new \Exception("Approval belum dapat dilakukan: Menu '{$produk->nama}' belum memiliki formulasi resep. Silakan isi resep terlebih dahulu di menu Resep.");
                 }
-
-                if (!$isOverrideStok) {
-                    $resepBtkl = $produk ? ($produk->resepBtklBop ?: \App\Models\ResepBtklBop::where('produk_id', $detail->produk_id)->first()) : null;
-                    $outputQtyResep = ($resepBtkl && floatval($resepBtkl->output_qty) > 0) ? floatval($resepBtkl->output_qty) : 1;
-                    $batchCount = floatval($detail->qty) / $outputQtyResep;
-
-                    $resepId = $produk->resep_id ?: ($resepBtkl ? $resepBtkl->id : null);
-                    $resepItems = $resepId ? ResepBahanBaku::where('resep_id', $resepId)->with(['bahan', 'alternatif.bahan'])->get() : collect();
-                    foreach ($resepItems as $item) {
-                        $qtyButuh = floatval($item->qty_bahan) * $batchCount;
-                        
-                        $avail = $fifoService->checkBahanAvailability($item, $qtyButuh, $gudangBahanId);
-                        if (!$avail['sufficient']) {
-                            $namaBahan = $avail['nama'];
-                            $stokBahan = $avail['stok'];
-                            throw new \Exception("Approval belum dapat dilakukan: Stok {$namaBahan} di Gudang Central Kitchen belum mencukupi (Tersedia: {$stokBahan}, Dibutuhkan: {$qtyButuh}). Silakan lakukan permintaan bahan atau gunakan persetujuan override stok (Super Admin).");
-                        }
-                    }
-                }
             }
 
             foreach ($produksi->details as $detail) {
@@ -2328,6 +2329,7 @@ class CentralKitchenProductionController extends Controller
                 $produk   = MasterBarang::find($produkId);
 
                 $totalBbbProduk = 0;
+                $fifoBreakdownProduk = [];
                 $resepBtkl = $produk ? ($produk->resepBtklBop ?: \App\Models\ResepBtklBop::where('produk_id', $produkId)->first()) : null;
                 $outputQtyResep = ($resepBtkl && floatval($resepBtkl->output_qty) > 0) ? floatval($resepBtkl->output_qty) : 1;
                 $batchCount = $qtyHasil / $outputQtyResep;
@@ -2341,11 +2343,19 @@ class CentralKitchenProductionController extends Controller
                         $resolved = $fifoService->resolveAlternativeBahan($item, $qtyButuh, $gudangBahanId);
                         $resolvedBahanId = $resolved['bahan_id'];
 
-                        $fifoResult = $fifoService->consumeFIFO($resolvedBahanId, $qtyButuh, $gudangBahanId, $isOverrideStok);
+                        $fifoResult = $fifoService->consumeFIFO($resolvedBahanId, $qtyButuh, $gudangBahanId, true);
 
                         $hppBahan = 0;
                         foreach ($fifoResult as $layer) {
                             $hppBahan += floatval($layer['qty_keluar']) * floatval($layer['harga_per_qty']);
+                            if (!empty($layer['batch_id'])) {
+                                $fifoBreakdownProduk[] = [
+                                    'barang_id'     => $resolvedBahanId,
+                                    'batch_id'      => $layer['batch_id'],
+                                    'qty_keluar'    => floatval($layer['qty_keluar']),
+                                    'harga_per_qty' => floatval($layer['harga_per_qty']),
+                                ];
+                            }
                         }
                         $totalBbbProduk += $hppBahan;
 
@@ -2383,10 +2393,14 @@ class CentralKitchenProductionController extends Controller
                 $hppKeseluruhan = $totalBbbProduk + $totalBtklBop;
                 $hppPerUnit     = $qtyHasil > 0 ? ($hppKeseluruhan / $qtyHasil) : 0;
 
-                DB::table('produksi_detail')->where('id', $detail->id)->update([
+                $updatePayload = [
                     'hpp_total'  => $hppKeseluruhan,
                     'updated_at' => now(),
-                ]);
+                ];
+                if (\Illuminate\Support\Facades\Schema::hasColumn('produksi_detail', 'fifo_breakdown')) {
+                    $updatePayload['fifo_breakdown'] = json_encode($fifoBreakdownProduk);
+                }
+                DB::table('produksi_detail')->where('id', $detail->id)->update($updatePayload);
 
                 // Tambah stok ke Gudang Central Kitchen
                 $stokBarangJadi = StokGudang::where('gudang_id', $gudangHasilId)->where('barang_id', $produkId)->first();
@@ -2670,31 +2684,7 @@ class CentralKitchenProductionController extends Controller
                 throw new \Exception('Akses ditolak: Persetujuan produksi dengan override stok kurang hanya dapat dilakukan oleh Super Admin.');
             }
 
-            // Cek kecukupan bahan jika BUKAN override persetujuan
             $fifoService = app(\App\Services\FifoService::class);
-            if (!$isOverrideStok) {
-                foreach ($request->produk_id as $k => $produkId) {
-                    $qty = floatval($request->qty_hasil[$k] ?? 0);
-                    if ($qty <= 0) continue;
-                    $produk = MasterBarang::find($produkId);
-                    $resepBtkl = $produk ? ($produk->resepBtklBop ?: \App\Models\ResepBtklBop::where('produk_id', $produkId)->first()) : null;
-                    $outputQtyResep = ($resepBtkl && floatval($resepBtkl->output_qty) > 0) ? floatval($resepBtkl->output_qty) : 1;
-                    $batchCount = $qty / $outputQtyResep;
-
-                    $resepId = $produk ? ($produk->resep_id ?: ($resepBtkl ? $resepBtkl->id : null)) : null;
-                    if ($resepId) {
-                        foreach (ResepBahanBaku::where('resep_id', $resepId)->with(['bahan', 'alternatif.bahan'])->get() as $r) {
-                            $butuh = floatval($r->qty_bahan) * $batchCount;
-                            $avail = $fifoService->checkBahanAvailability($r, $butuh, $gudangCkId);
-                            if (!$avail['sufficient']) {
-                                $namaBahan = $avail['nama'];
-                                $stok = $avail['stok'];
-                                throw new \Exception("Stok {$namaBahan} tidak mencukupi (Tersedia: {$stok}, Butuh: {$butuh}). Silakan lakukan permintaan bahan atau gunakan opsi persetujuan override stok (Super Admin).");
-                            }
-                        }
-                    }
-                }
-            }
 
             // Simpan record Produksi
             $produksiId = DB::table('produksi')->insertGetId([
@@ -2711,14 +2701,13 @@ class CentralKitchenProductionController extends Controller
                 'updated_at'      => now(),
             ]);
 
-            $fifoService = app(\App\Services\FifoService::class);
-
             foreach ($request->produk_id as $k => $produkId) {
                 $qty = floatval($request->qty_hasil[$k] ?? 0);
                 if ($qty <= 0) continue;
 
                 $produk = MasterBarang::find($produkId);
                 $totalBbb = 0;
+                $fifoBreakdownProduk = [];
                 $resepBtkl = $produk ? ($produk->resepBtklBop ?: \App\Models\ResepBtklBop::where('produk_id', $produkId)->first()) : null;
                 $outputQtyResep = ($resepBtkl && floatval($resepBtkl->output_qty) > 0) ? floatval($resepBtkl->output_qty) : 1;
                 $batchCount = $qty / $outputQtyResep;
@@ -2732,10 +2721,18 @@ class CentralKitchenProductionController extends Controller
                         $resolved = $fifoService->resolveAlternativeBahan($r, $butuh, $gudangCkId);
                         $resolvedBahanId = $resolved['bahan_id'];
 
-                        $fifoResult = $fifoService->consumeFIFO($resolvedBahanId, $butuh, $gudangCkId, $isOverrideStok);
+                        $fifoResult = $fifoService->consumeFIFO($resolvedBahanId, $butuh, $gudangCkId, true);
                         $hppBahan  = 0;
                         foreach ($fifoResult as $layer) {
                             $hppBahan += floatval($layer['qty_keluar']) * floatval($layer['harga_per_qty']);
+                            if (!empty($layer['batch_id'])) {
+                                $fifoBreakdownProduk[] = [
+                                    'barang_id'     => $resolvedBahanId,
+                                    'batch_id'      => $layer['batch_id'],
+                                    'qty_keluar'    => floatval($layer['qty_keluar']),
+                                    'harga_per_qty' => floatval($layer['harga_per_qty']),
+                                ];
+                            }
                         }
                         $totalBbb += $hppBahan;
 
@@ -2772,14 +2769,18 @@ class CentralKitchenProductionController extends Controller
                 $hppTotal  = $totalBbb + $totalBtkl;
                 $hppUnit   = $qty > 0 ? ($hppTotal / $qty) : 0;
 
-                DB::table('produksi_detail')->insert([
+                $detailPayload = [
                     'produksi_id' => $produksiId,
                     'produk_id'   => $produkId,
                     'qty'         => $qty,
                     'hpp_total'   => $hppTotal,
                     'created_at'  => now(),
                     'updated_at'  => now(),
-                ]);
+                ];
+                if (\Illuminate\Support\Facades\Schema::hasColumn('produksi_detail', 'fifo_breakdown')) {
+                    $detailPayload['fifo_breakdown'] = json_encode($fifoBreakdownProduk);
+                }
+                DB::table('produksi_detail')->insert($detailPayload);
 
                 // Tambah stok BSJ di divisi yang dipilih
                 $stokBsj = StokGudang::where('gudang_id', $gudangCkId)
@@ -2805,8 +2806,6 @@ class CentralKitchenProductionController extends Controller
 
                 // Batch FIFO masuk
                 $supplierId  = DB::table('suppliers')->value('id') ?? 1;
-                $pembelianId = DB::table('pembelian')->value('id') ?? 1;
-                $pemDetailId = DB::table('pembelian_detail')->value('id') ?? 1;
                 StokGudangBatch::create([
                     'gudang_id'           => $gudangCkId,
                     'divisi_id'           => $divisiId,
@@ -2829,6 +2828,7 @@ class CentralKitchenProductionController extends Controller
                     'source_type'      => 'produksi_internal_ck',
                     'source_id'        => $produksiId,
                     'gudang_tujuan_id' => $gudangCkId,
+                    'divisi_tujuan_id' => $divisiId,
                     'barang_id'        => $produkId,
                     'qty'              => $qty,
                     'total_harga'      => $hppTotal,
@@ -2894,91 +2894,7 @@ class CentralKitchenProductionController extends Controller
             $produksis = Produksi::whereIn('pesanan_id', $pesananIds)->get();
             foreach ($produksis as $prod) {
                 if (strtolower($prod->status_produksi) === 'selesai') {
-                    $gHasilId = $prod->gudang_hasil_id ?? 5;
-                    $gBahanId = $prod->gudang_bahan_id ?? 5;
-
-                    // Kurangi stok barang jadi di gudang CK
-                    $pDetails = DB::table('produksi_detail')->where('produksi_id', $prod->id)->get();
-                    foreach ($pDetails as $pDet) {
-                        $stokGudang = StokGudang::where('gudang_id', $gHasilId)
-                            ->where('barang_id', $pDet->produk_id)
-                            ->first();
-                        if ($stokGudang) {
-                            $stokGudang->decrement('jumlah', min(floatval($stokGudang->jumlah), floatval($pDet->qty)));
-                        }
-
-                        // Hapus batch hasil produksi
-                        StokGudangBatch::where('gudang_id', $gHasilId)
-                            ->where('barang_id', $pDet->produk_id)
-                            ->where(function($q) use ($prod) {
-                                $q->where('batch_number', 'like', '%' . $prod->kode_produksi . '%')
-                                  ->orWhere('batch_number', 'like', 'CK-' . $prod->kode_produksi . '%');
-                            })
-                            ->delete();
-
-                        StokGudang::reconcileStockSummary($pDet->produk_id, $gHasilId);
-                    }
-
-                    // Kembalikan bahan baku yang terpotong ke stok gudang CK & batch
-                    $txKeluarList = TransaksiStok::where('source_type', 'produksi_ck')
-                        ->where('source_id', $prod->id)
-                        ->where('tipe', 'keluar')
-                        ->get();
-
-                    foreach ($txKeluarList as $tx) {
-                        $stokBahan = StokGudang::where('gudang_id', $gBahanId)
-                            ->where('barang_id', $tx->barang_id)
-                            ->first();
-                        if ($stokBahan) {
-                            $stokBahan->increment('jumlah', floatval($tx->qty));
-                        }
-
-                        $batchBahan = StokGudangBatch::where('gudang_id', $gBahanId)
-                            ->where('barang_id', $tx->barang_id)
-                            ->latest('id')
-                            ->first();
-                        if ($batchBahan) {
-                            $batchBahan->increment('qty_sisa', floatval($tx->qty));
-                            $batchBahan->decrement('qty_keluar', min(floatval($batchBahan->qty_keluar), floatval($tx->qty)));
-                            $batchBahan->is_habis = false;
-                            $batchBahan->save();
-                        }
-
-                        StokGudang::reconcileStockSummary($tx->barang_id, $gBahanId);
-                    }
-
-                    // Rollback transfer BSJ ke outlet kitchen jika ada
-                    $txTransferMasuk = TransaksiStok::where('source_type', 'transfer_ck')
-                        ->where('source_id', $prod->id)
-                        ->where('tipe', 'masuk')
-                        ->get();
-
-                    foreach ($txTransferMasuk as $txTrf) {
-                        $stokOutlet = StokGudang::where('gudang_id', $txTrf->gudang_tujuan_id)
-                            ->where('divisi_id', $txTrf->divisi_tujuan_id)
-                            ->where('barang_id', $txTrf->barang_id)
-                            ->first();
-                        if ($stokOutlet) {
-                            $stokOutlet->decrement('jumlah', min(floatval($stokOutlet->jumlah), floatval($txTrf->qty)));
-                        }
-
-                        StokGudangBatch::where('gudang_id', $txTrf->gudang_tujuan_id)
-                            ->where('divisi_id', $txTrf->divisi_tujuan_id)
-                            ->where('barang_id', $txTrf->barang_id)
-                            ->where('batch_number', 'like', "%{$prod->kode_produksi}%")
-                            ->delete();
-
-                        StokGudang::reconcileStockSummary($txTrf->barang_id, $txTrf->gudang_tujuan_id, $txTrf->divisi_tujuan_id);
-                    }
-
-                    TransaksiStok::where('source_type', 'transfer_ck')
-                        ->where('source_id', $prod->id)
-                        ->delete();
-
-                    // Hapus transaksi stok terkait produksi
-                    TransaksiStok::where('source_type', 'produksi_ck')
-                        ->where('source_id', $prod->id)
-                        ->delete();
+                    $this->rollbackSingleProduksiEffects($prod);
                 }
 
                 DB::table('produksi_detail')->where('produksi_id', $prod->id)->delete();
@@ -3004,6 +2920,130 @@ class CentralKitchenProductionController extends Controller
         } catch (\Exception $e) {
             DB::rollBack();
             return redirect()->back()->with('error', "Gagal menghapus Work Order: " . $e->getMessage());
+        }
+    }
+
+    /**
+     * Helper: Rollback efek stok, batch FIFO, transfer_ck, dan TransaksiStok untuk satu record Produksi Selesai.
+     */
+    private function rollbackSingleProduksiEffects(Produksi $prod): void
+    {
+        $gHasilId = $prod->gudang_hasil_id ?? 5;
+        $gBahanId = $prod->gudang_bahan_id ?? 5;
+        $gHasilDivisiId = $prod->divisi_id ?: null;
+
+        $pDetails = DB::table('produksi_detail')->where('produksi_id', $prod->id)->get();
+        $restoredBarangIdsViaBreakdown = [];
+
+        // 1. Kurangi stok barang jadi hasil produksi & hapus batch hasil produksi
+        foreach ($pDetails as $pDet) {
+            $stokGudang = StokGudang::where('gudang_id', $gHasilId)
+                ->where('barang_id', $pDet->produk_id)
+                ->when($gHasilDivisiId, fn($q) => $q->where('divisi_id', $gHasilDivisiId), fn($q) => $q->whereNull('divisi_id'))
+                ->first();
+            if ($stokGudang) {
+                $stokGudang->decrement('jumlah', min(floatval($stokGudang->jumlah), floatval($pDet->qty)));
+            }
+
+            StokGudangBatch::where('gudang_id', $gHasilId)
+                ->where('barang_id', $pDet->produk_id)
+                ->where(function($q) use ($prod) {
+                    $q->where('batch_number', 'like', '%' . $prod->kode_produksi . '%')
+                      ->orWhere('batch_number', 'like', 'CK-' . $prod->kode_produksi . '%')
+                      ->orWhere('batch_number', 'like', 'INT-' . $prod->kode_produksi . '%');
+                })
+                ->delete();
+
+            // Kembalikan batch FIFO bahan baku secara akurat menggunakan fifo_breakdown jika tersedia
+            $breakdown = isset($pDet->fifo_breakdown) ? json_decode($pDet->fifo_breakdown, true) : null;
+            if (is_array($breakdown) && !empty($breakdown)) {
+                foreach ($breakdown as $layer) {
+                    $bId = $layer['batch_id'] ?? null;
+                    $qtyKeluar = floatval($layer['qty_keluar'] ?? 0);
+                    $barangIdLayer = $layer['barang_id'] ?? null;
+                    if ($bId && $qtyKeluar > 0) {
+                        $batchBahan = StokGudangBatch::find($bId);
+                        if ($batchBahan) {
+                            $batchBahan->increment('qty_sisa', $qtyKeluar);
+                            $batchBahan->decrement('qty_keluar', min(floatval($batchBahan->qty_keluar), $qtyKeluar));
+                            $batchBahan->is_habis = false;
+                            $batchBahan->save();
+                            if ($barangIdLayer) {
+                                $restoredBarangIdsViaBreakdown[$barangIdLayer] = true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. Kembalikan bahan baku yang terpotong ke stok gudang CK & batch (fallback jika tanpa fifo_breakdown)
+        $txKeluarList = TransaksiStok::whereIn('source_type', ['produksi_ck', 'produksi_internal_ck'])
+            ->where('source_id', $prod->id)
+            ->where('tipe', 'keluar')
+            ->get();
+
+        foreach ($txKeluarList as $tx) {
+            $stokBahan = StokGudang::where('gudang_id', $gBahanId)
+                ->where('barang_id', $tx->barang_id)
+                ->first();
+            if ($stokBahan) {
+                $stokBahan->increment('jumlah', floatval($tx->qty));
+            }
+
+            if (!isset($restoredBarangIdsViaBreakdown[$tx->barang_id])) {
+                $batchBahan = StokGudangBatch::where('gudang_id', $gBahanId)
+                    ->where('barang_id', $tx->barang_id)
+                    ->latest('id')
+                    ->first();
+                if ($batchBahan) {
+                    $batchBahan->increment('qty_sisa', floatval($tx->qty));
+                    $batchBahan->decrement('qty_keluar', min(floatval($batchBahan->qty_keluar), floatval($tx->qty)));
+                    $batchBahan->is_habis = false;
+                    $batchBahan->save();
+                }
+            }
+        }
+
+        // 3. Rollback transfer BSJ ke outlet kitchen jika ada
+        $txTransferMasuk = TransaksiStok::where('source_type', 'transfer_ck')
+            ->where('source_id', $prod->id)
+            ->where('tipe', 'masuk')
+            ->get();
+
+        $affectedOutletCombos = [];
+        foreach ($txTransferMasuk as $txTrf) {
+            $stokOutlet = StokGudang::where('gudang_id', $txTrf->gudang_tujuan_id)
+                ->where('divisi_id', $txTrf->divisi_tujuan_id)
+                ->where('barang_id', $txTrf->barang_id)
+                ->first();
+            if ($stokOutlet) {
+                $stokOutlet->decrement('jumlah', min(floatval($stokOutlet->jumlah), floatval($txTrf->qty)));
+            }
+
+            StokGudangBatch::where('gudang_id', $txTrf->gudang_tujuan_id)
+                ->where('divisi_id', $txTrf->divisi_tujuan_id)
+                ->where('barang_id', $txTrf->barang_id)
+                ->where('batch_number', 'like', "%{$prod->kode_produksi}%")
+                ->delete();
+
+            $affectedOutletCombos[] = [$txTrf->barang_id, $txTrf->gudang_tujuan_id, $txTrf->divisi_tujuan_id];
+        }
+
+        // 4. Hapus seluruh TransaksiStok terkait produksi sebelum rekonsiliasi
+        TransaksiStok::whereIn('source_type', ['transfer_ck', 'produksi_ck', 'produksi_internal_ck'])
+            ->where('source_id', $prod->id)
+            ->delete();
+
+        // 5. Rekonsiliasi stok_gudang hasil, bahan baku, dan outlet tujuan
+        foreach ($pDetails as $pDet) {
+            StokGudang::reconcileStockSummary($pDet->produk_id, $gHasilId, $gHasilDivisiId);
+        }
+        foreach ($txKeluarList as $tx) {
+            StokGudang::reconcileStockSummary($tx->barang_id, $gBahanId);
+        }
+        foreach ($affectedOutletCombos as [$bId, $gId, $dId]) {
+            StokGudang::reconcileStockSummary($bId, $gId, $dId);
         }
     }
 
@@ -3040,91 +3080,8 @@ class CentralKitchenProductionController extends Controller
 
         DB::beginTransaction();
         try {
-            $gudangHasilId = $prod->gudang_hasil_id ?? 5;
-            $gudangBahanId = $prod->gudang_bahan_id ?? 5;
-
-            // 1. Jika status Selesai: Rollback stok barang jadi (kurangi stok CK & hapus batch hasil produksi)
             if (strtolower($prod->status_produksi) === 'selesai') {
-                foreach ($prod->details as $pDet) {
-                    $stokGudang = StokGudang::where('gudang_id', $gudangHasilId)
-                        ->where('barang_id', $pDet->produk_id)
-                        ->first();
-                    if ($stokGudang) {
-                        $stokGudang->decrement('jumlah', min(floatval($stokGudang->jumlah), floatval($pDet->qty)));
-                    }
-
-                    // Hapus batch hasil produksi
-                    StokGudangBatch::where('gudang_id', $gudangHasilId)
-                        ->where('barang_id', $pDet->produk_id)
-                        ->where(function($q) use ($prod) {
-                            $q->where('batch_number', 'like', '%' . $prod->kode_produksi . '%')
-                              ->orWhere('batch_number', 'like', 'CK-' . $prod->kode_produksi . '%');
-                        })
-                        ->delete();
-                }
-
-                // 2. Rollback stok bahan baku yang terpakai
-                $txKeluarList = TransaksiStok::where('source_type', 'produksi_ck')
-                    ->where('source_id', $prod->id)
-                    ->where('tipe', 'keluar')
-                    ->get();
-
-                foreach ($txKeluarList as $tx) {
-                    $stokBahan = StokGudang::where('gudang_id', $gudangBahanId)
-                        ->where('barang_id', $tx->barang_id)
-                        ->first();
-                    if ($stokBahan) {
-                        $stokBahan->increment('jumlah', floatval($tx->qty));
-                    }
-
-                    // Kembalikan qty_sisa pada batch bahan baku
-                    $batchBahan = StokGudangBatch::where('gudang_id', $gudangBahanId)
-                        ->where('barang_id', $tx->barang_id)
-                        ->latest('id')
-                        ->first();
-                    if ($batchBahan) {
-                        $batchBahan->increment('qty_sisa', floatval($tx->qty));
-                        $batchBahan->decrement('qty_keluar', min(floatval($batchBahan->qty_keluar), floatval($tx->qty)));
-                        $batchBahan->is_habis = false;
-                        $batchBahan->save();
-                    }
-                }
-
-                // Rollback transfer BSJ ke outlet kitchen jika ada
-                $txTransferMasuk = TransaksiStok::where('source_type', 'transfer_ck')
-                    ->where('source_id', $prod->id)
-                    ->where('tipe', 'masuk')
-                    ->get();
-
-                foreach ($txTransferMasuk as $txTrf) {
-                    $stokOutlet = StokGudang::where('gudang_id', $txTrf->gudang_tujuan_id)
-                        ->where('divisi_id', $txTrf->divisi_tujuan_id)
-                        ->where('barang_id', $txTrf->barang_id)
-                        ->first();
-                    if ($stokOutlet) {
-                        $stokOutlet->decrement('jumlah', min(floatval($stokOutlet->jumlah), floatval($txTrf->qty)));
-                    }
-
-                    StokGudangBatch::where('gudang_id', $txTrf->gudang_tujuan_id)
-                        ->where('divisi_id', $txTrf->divisi_tujuan_id)
-                        ->where('barang_id', $txTrf->barang_id)
-                        ->where(function($q) use ($prod) {
-                            $q->where('batch_number', 'like', "%{$prod->kode_produksi}%")
-                              ->orWhere('batch_number', 'like', 'TRANSFER-CK-%');
-                        })
-                        ->delete();
-
-                    StokGudang::reconcileStockSummary($txTrf->barang_id, $txTrf->gudang_tujuan_id, $txTrf->divisi_tujuan_id);
-                }
-
-                TransaksiStok::where('source_type', 'transfer_ck')
-                    ->where('source_id', $prod->id)
-                    ->delete();
-
-                // 3. Bersihkan transaksi stok terkait produksi ini
-                TransaksiStok::where('source_type', 'produksi_ck')
-                    ->where('source_id', $prod->id)
-                    ->delete();
+                $this->rollbackSingleProduksiEffects($prod);
             }
 
             // 4. Hapus alokasi produksi pesanan

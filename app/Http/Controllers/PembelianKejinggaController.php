@@ -106,29 +106,120 @@ class PembelianKejinggaController extends Controller
     private function parseQty($value, float $default = 0.0): float
     {
         if ($value === null || $value === '') return $default;
-        if (is_numeric($value)) return (float) $value;
-        $str = str_replace(',', '.', trim((string) $value));
+        if (is_int($value) || is_float($value)) return (float) $value;
+        $str = trim((string) $value);
+        $str = preg_replace('/[^0-9,\.\-]/', '', $str);
+        if ($str === '' || $str === '-') return $default;
+        if (strpos($str, ',') !== false && strpos($str, '.') !== false) {
+            $str = str_replace('.', '', $str);
+            $str = str_replace(',', '.', $str);
+        } elseif (strpos($str, ',') !== false) {
+            $str = str_replace(',', '.', $str);
+        } elseif (preg_match('/^-?[1-9]\d{0,2}(\.\d{3})+$/', $str)) {
+            $str = str_replace('.', '', $str);
+        }
         return is_numeric($str) ? (float) $str : $default;
     }
 
     /**
-     * Parse numeric string safely for harga / currency supporting Indonesian (147.900) and standard formats.
+     * Parse numeric string safely for harga / currency supporting Indonesian (147.900 / 473.740) and standard formats.
      */
     private function parseHarga($value, float $default = 0.0): float
     {
         if ($value === null || $value === '') return $default;
-        if (is_numeric($value)) return (float) $value;
+        if (is_int($value) || is_float($value)) return (float) $value;
         $str = trim((string) $value);
-        $str = preg_replace('/[^0-9,\.]/', '', $str);
+        $str = preg_replace('/[^0-9,\.\-]/', '', $str);
+        if ($str === '' || $str === '-') return $default;
         if (strpos($str, ',') !== false && strpos($str, '.') !== false) {
             $str = str_replace('.', '', $str);
             $str = str_replace(',', '.', $str);
-        } elseif (strpos($str, '.') !== false) {
-            $str = str_replace('.', '', $str);
         } elseif (strpos($str, ',') !== false) {
             $str = str_replace(',', '.', $str);
+        } elseif (preg_match('/^-?\d{1,3}(\.\d{3})+$/', $str) || substr_count($str, '.') > 1) {
+            $str = str_replace('.', '', $str);
         }
         return is_numeric($str) ? (float) $str : $default;
+    }
+
+    /**
+     * Sinkronkan atau buat record TransaksiStok untuk detail pembelian Kejingga (mencakup source_type pembelian_kejingga, pembelian, & penerimaan_pembelian).
+     */
+    private function syncDetailTransaksiStok(
+        Pembelian $pembelian,
+        int $barangId,
+        float $qtyMasukStok,
+        float $totalHarga,
+        string $targetTxDateTime,
+        ?int $targetDivisiId,
+        bool $createIfMissing = true
+    ): void {
+        $penerimaanIds = \App\Models\PenerimaanPembelian::where('pembelian_id', $pembelian->id)->pluck('id')->toArray();
+
+        $txList = \App\Models\TransaksiStok::where('barang_id', $barangId)
+            ->where(function ($q) use ($pembelian, $penerimaanIds) {
+                $q->where(function ($q1) use ($pembelian) {
+                    $q1->where('source_id', $pembelian->id)
+                       ->whereIn('source_type', ['pembelian_kejingga', 'pembelian', 'penerimaan_pembelian']);
+                });
+                if (!empty($penerimaanIds)) {
+                    $q->orWhere(function ($q2) use ($penerimaanIds) {
+                        $q2->whereIn('source_id', $penerimaanIds)
+                           ->where('source_type', 'penerimaan_pembelian');
+                    });
+                }
+            })
+            ->get();
+
+        if ($txList->isNotEmpty()) {
+            foreach ($txList as $tx) {
+                $upData = [
+                    'qty'              => $qtyMasukStok,
+                    'total_harga'      => $totalHarga,
+                    'tanggal'          => $targetTxDateTime,
+                    'gudang_tujuan_id' => 5,
+                ];
+                if ($targetDivisiId) {
+                    $upData['divisi_tujuan_id'] = $targetDivisiId;
+                }
+                $tx->update($upData);
+            }
+        } elseif ($createIfMissing && $qtyMasukStok > 0) {
+            $this->stockService->stockIn([
+                'barang_id'        => $barangId,
+                'gudang_tujuan_id' => 5,
+                'divisi_tujuan_id' => $targetDivisiId,
+                'qty'              => $qtyMasukStok,
+                'total_harga'      => $totalHarga,
+                'source_type'      => 'pembelian_kejingga',
+                'source_id'        => $pembelian->id,
+                'user_id'          => auth()->id() ?? 1,
+                'tanggal'          => $targetTxDateTime,
+            ]);
+        }
+    }
+
+    /**
+     * Hapus record TransaksiStok milik item tertentu pada PO Kejingga (saat barang dihapus atau diganti).
+     */
+    private function deleteDetailTransaksiStok(Pembelian $pembelian, int $barangId): void
+    {
+        $penerimaanIds = \App\Models\PenerimaanPembelian::where('pembelian_id', $pembelian->id)->pluck('id')->toArray();
+
+        \App\Models\TransaksiStok::where('barang_id', $barangId)
+            ->where(function ($q) use ($pembelian, $penerimaanIds) {
+                $q->where(function ($q1) use ($pembelian) {
+                    $q1->where('source_id', $pembelian->id)
+                       ->whereIn('source_type', ['pembelian_kejingga', 'pembelian', 'penerimaan_pembelian']);
+                });
+                if (!empty($penerimaanIds)) {
+                    $q->orWhere(function ($q2) use ($penerimaanIds) {
+                        $q2->whereIn('source_id', $penerimaanIds)
+                           ->where('source_type', 'penerimaan_pembelian');
+                    });
+                }
+            })
+            ->delete();
     }
 
     public function index(Request $request)
@@ -697,10 +788,13 @@ class PembelianKejinggaController extends Controller
             foreach ($existingDetails as $oldBarangId => $oldDet) {
                 if (!in_array((int)$oldBarangId, $submittedBarangIds)) {
                     $batches = \App\Models\StokGudangBatch::where('pembelian_detail_id', $oldDet->id)->get();
+                    $oldDivIds = [];
                     foreach ($batches as $batch) {
+                        $oldDivIds[] = $batch->divisi_id;
                         if ($batch->qty_masuk > 0) {
                             $stokGudang = \App\Models\StokGudang::where('barang_id', $batch->barang_id)
                                 ->where('gudang_id', $batch->gudang_id)
+                                ->when($batch->divisi_id, fn($q) => $q->where('divisi_id', $batch->divisi_id), fn($q) => $q->whereNull('divisi_id'))
                                 ->lockForUpdate()
                                 ->first();
                             if ($stokGudang) {
@@ -709,8 +803,12 @@ class PembelianKejinggaController extends Controller
                         }
                         $batch->delete();
                     }
+                    $this->deleteDetailTransaksiStok($pembelian, (int) $oldBarangId);
                     \App\Models\PenerimaanPembelianDetail::where('pembelian_detail_id', $oldDet->id)->delete();
                     $oldDet->delete();
+                    foreach (array_unique($oldDivIds ?: [null]) as $od) {
+                        \App\Models\StokGudang::reconcileStockSummary((int) $oldBarangId, 5, $od);
+                    }
                 }
             }
 
@@ -920,8 +1018,8 @@ class PembelianKejinggaController extends Controller
                 'updated_at' => $targetTxDateTime,
             ]);
 
-            foreach ($pembelian->details as $pDet) {
-                $targetDivId = $targetDivisiId ?: (\App\Models\MasterGudang::resolveDivisiIdForBarang(5, $pDet->barang_id) ?: 5);
+            foreach ($pembelian->details()->get() as $pDet) {
+                $targetDivId = $targetDivisiId ?: (\App\Models\MasterGudang::resolveDivisiIdForBarang(5, $pDet->barang_id) ?: 4);
 
                 if (Schema::hasColumn('pembelian_detail', 'tanggal_diterima')) {
                     $pDet->update(['tanggal_diterima' => $targetTxDate]);
@@ -934,17 +1032,18 @@ class PembelianKejinggaController extends Controller
                 ]);
 
                 $konv = (float) ($pDet->konversi_pembelian ?: 1);
-                $txQty = round((float) $pDet->qty * $konv, 4);
+                $effectiveQty = (float) ($pDet->qty_diterima > 0 ? $pDet->qty_diterima : $pDet->qty);
+                $txQty = round($effectiveQty * $konv, 4);
 
-                \App\Models\TransaksiStok::where('barang_id', $pDet->barang_id)
-                    ->where('source_id', $pembelian->id)
-                    ->whereIn('source_type', ['pembelian_kejingga', 'pembelian', 'penerimaan_pembelian'])
-                    ->update([
-                        'qty'              => $txQty,
-                        'total_harga'      => (float) $pDet->harga,
-                        'tanggal'          => $targetTxDateTime,
-                        'divisi_tujuan_id' => $targetDivId,
-                    ]);
+                $this->syncDetailTransaksiStok(
+                    $pembelian,
+                    (int) $pDet->barang_id,
+                    $txQty,
+                    (float) $pDet->harga,
+                    $targetTxDateTime,
+                    $targetDivId,
+                    $effectiveQty > 0
+                );
 
                 \App\Models\StokGudang::reconcileStockSummary($pDet->barang_id, 5, $targetDivId);
             }
@@ -1353,11 +1452,13 @@ class PembelianKejinggaController extends Controller
                     $updateData['tanggal_diterima'] = $tanggalDiterima;
                 }
 
+                $oldBarangIdBeforeUpdate = (int) $detail->barang_id;
+
                 // Penyesuaian fleksibel ganti barang jika barang diubah
-                if (!empty($itemInput['barang_id']) && (int) $itemInput['barang_id'] !== (int) $detail->barang_id) {
+                if (!empty($itemInput['barang_id']) && (int) $itemInput['barang_id'] !== $oldBarangIdBeforeUpdate) {
                     $newBarang = MasterBarang::withoutGlobalScopes()->find($itemInput['barang_id']);
                     if ($newBarang) {
-                        $changedOldBarangIds[] = (int) $detail->barang_id;
+                        $changedOldBarangIds[] = $oldBarangIdBeforeUpdate;
                         $updateData['barang_id']          = $newBarang->id;
                         $updateData['satuan_pembelian']   = $newBarang->satuan_pembelian ?: ($newBarang->satuan ?: 'pcs');
                         $updateData['konversi_pembelian'] = $newBarang->konversi_pembelian > 0 ? (float) $newBarang->konversi_pembelian : 1.00;
@@ -1382,6 +1483,11 @@ class PembelianKejinggaController extends Controller
 
                 $detail->update($updateData);
 
+                // Jika barang_id diganti, hapus mutasi transaksi_stok barang lama milik PO ini
+                if ($oldBarangIdBeforeUpdate !== (int) $detail->barang_id) {
+                    $this->deleteDetailTransaksiStok($pembelian, $oldBarangIdBeforeUpdate);
+                }
+
                 // Sinkronisasi batch dan transaksi stok penerimaan jika item ini telah diterima di Gudang Kejingga
                 $konversi = floatval($detail->konversi_pembelian ?? 1);
                 if ($konversi <= 0) $konversi = 1.0;
@@ -1390,27 +1496,21 @@ class PembelianKejinggaController extends Controller
                 $hargaPerQtyStok = ($qtyMasukStok > 0 && $harga > 0) ? round($harga / $qtyMasukStok, 4) : ($konversi > 0 ? round($hargaPerQty / $konversi, 4) : $hargaPerQty);
 
                 $targetTxTanggal = $tanggalDiterima ?: ($detail->tanggal_diterima ?: $pembelian->tanggal);
+                $targetTxDateTime = $targetTxTanggal
+                    ? (date('Y-m-d', strtotime((string) $targetTxTanggal)) . ' 08:00:00')
+                    : now()->format('Y-m-d H:i:s');
                 $targetDivisiId = $pembelian->divisi_id ?: (\App\Models\MasterGudang::resolveDivisiIdForBarang(5, $detail->barang_id) ?: (\App\Models\GudangDivisi::where('gudang_id', 5)->value('id') ?: null));
 
-                // Update transaksi_stok penerimaan / pembelian_kejingga
-                $txList = \App\Models\TransaksiStok::where('barang_id', $detail->barang_id)
-                    ->where('source_id', $pembelian->id)
-                    ->whereIn('source_type', ['pembelian_kejingga', 'pembelian', 'penerimaan_pembelian'])
-                    ->get();
-
-                foreach ($txList as $tx) {
-                    $upData = [
-                        'qty'         => $qtyMasukStok,
-                        'total_harga' => $harga,
-                    ];
-                    if ($targetTxTanggal) {
-                        $upData['tanggal'] = $targetTxTanggal;
-                    }
-                    if ($targetDivisiId) {
-                        $upData['divisi_tujuan_id'] = $targetDivisiId;
-                    }
-                    $tx->update($upData);
-                }
+                // Sinkronkan atau buat transaksi_stok penerimaan / pembelian_kejingga
+                $this->syncDetailTransaksiStok(
+                    $pembelian,
+                    (int) $detail->barang_id,
+                    $qtyMasukStok,
+                    $harga,
+                    $targetTxDateTime,
+                    $targetDivisiId,
+                    $effectiveQty > 0
+                );
 
                 // Update atau sinkronkan batch di stok_gudang_batch
                 $batches = \App\Models\StokGudangBatch::where('pembelian_detail_id', $detail->id)->get();
@@ -1420,28 +1520,46 @@ class PembelianKejinggaController extends Controller
                         ->get();
                 }
 
-                foreach ($batches as $batch) {
-                    $newSisa = max(0, $qtyMasukStok - (float)$batch->qty_keluar);
-                    $bUp = [
-                        'supplier_id'   => $selectedSupplierId ?: $batch->supplier_id,
-                        'qty_masuk'     => $qtyMasukStok,
-                        'qty_sisa'      => $newSisa,
-                        'harga_per_qty' => $hargaPerQtyStok,
-                        'is_habis'      => ($newSisa <= 0),
-                    ];
-                    if ($targetDivisiId) {
-                        $bUp['divisi_id'] = $targetDivisiId;
+                if ($batches->isNotEmpty()) {
+                    foreach ($batches as $batch) {
+                        $newSisa = max(0, $qtyMasukStok - (float)$batch->qty_keluar);
+                        $bUp = [
+                            'barang_id'     => $detail->barang_id,
+                            'supplier_id'   => $selectedSupplierId ?: $batch->supplier_id,
+                            'qty_masuk'     => $qtyMasukStok,
+                            'qty_sisa'      => $newSisa,
+                            'harga_per_qty' => $hargaPerQtyStok,
+                            'is_habis'      => ($newSisa <= 0),
+                            'created_at'    => $targetTxDateTime,
+                        ];
+                        if ($targetDivisiId) {
+                            $bUp['divisi_id'] = $targetDivisiId;
+                        }
+                        $batch->update($bUp);
                     }
-                    if ($targetTxTanggal) {
-                        $bUp['created_at'] = date('Y-m-d H:i:s', strtotime($targetTxTanggal));
-                    }
-                    $batch->update($bUp);
+                } elseif ($effectiveQty > 0) {
+                    \App\Models\StokGudangBatch::create([
+                        'gudang_id'           => 5,
+                        'divisi_id'           => $targetDivisiId,
+                        'supplier_id'         => $selectedSupplierId ?: $pembelian->supplier_id,
+                        'barang_id'           => $detail->barang_id,
+                        'pembelian_id'        => $pembelian->id,
+                        'pembelian_detail_id' => $detail->id,
+                        'batch_number'        => ($detail->batch_number ?: date('Ymd') . '-PBKJG' . rand(100, 999)) . '-RCV-' . rand(10, 99),
+                        'qty_masuk'           => $qtyMasukStok,
+                        'qty_keluar'          => 0,
+                        'qty_sisa'            => $qtyMasukStok,
+                        'harga_per_qty'       => $hargaPerQtyStok,
+                        'is_habis'            => false,
+                        'created_at'          => $targetTxDateTime,
+                    ]);
                 }
 
                 // Update penerimaan_pembelian_detail jika ada
                 $rcvDet = \App\Models\PenerimaanPembelianDetail::where('pembelian_detail_id', $detail->id)->first();
                 if ($rcvDet) {
                     $rcvDet->update([
+                        'barang_id'     => $detail->barang_id,
                         'qty'           => $effectiveQty,
                         'harga_per_qty' => $hargaPerQty,
                     ]);
@@ -1449,18 +1567,20 @@ class PembelianKejinggaController extends Controller
             }
 
             // Sinkronisasi ringkasan stok & HPP FIFO untuk semua item yang diperbarui
+            $fifoService = app(\App\Services\FifoService::class);
             foreach ($selectedDetailIds as $detailId) {
                 $det = PembelianDetail::find($detailId);
                 if ($det) {
-                    \App\Models\StokGudang::reconcileStockSummary($det->barang_id, 5);
-                    $fifoService = app(\App\Services\FifoService::class);
+                    $detDivId = $pembelian->divisi_id ?: (\App\Models\MasterGudang::resolveDivisiIdForBarang(5, $det->barang_id) ?: (\App\Models\GudangDivisi::where('gudang_id', 5)->value('id') ?: null));
+                    \App\Models\StokGudang::reconcileStockSummary($det->barang_id, 5, $detDivId);
                     $fifoService->syncBarangHpp((int) $det->barang_id);
                 }
             }
 
-            // Sinkronisasi HPP jika ada barang yang diganti
-            $fifoService = app(\App\Services\FifoService::class);
-            foreach ($changedOldBarangIds as $oldBId) {
+            // Sinkronisasi stok & HPP jika ada barang yang diganti
+            foreach (array_unique($changedOldBarangIds) as $oldBId) {
+                $oldDivId = $pembelian->divisi_id ?: (\App\Models\MasterGudang::resolveDivisiIdForBarang(5, $oldBId) ?: null);
+                \App\Models\StokGudang::reconcileStockSummary($oldBId, 5, $oldDivId);
                 $fifoService->syncBarangHpp($oldBId);
             }
 
@@ -1669,34 +1789,16 @@ class PembelianKejinggaController extends Controller
                     }
                 }
 
-                // Update transaksi_stok
-                $txStoks = \App\Models\TransaksiStok::where('barang_id', $detail->barang_id)
-                    ->where('source_id', $pembelian->id)
-                    ->whereIn('source_type', ['pembelian_kejingga', 'pembelian', 'penerimaan_pembelian'])
-                    ->get();
-
-                if ($txStoks->isNotEmpty()) {
-                    foreach ($txStoks as $tx) {
-                        $tx->update([
-                            'tanggal'          => $targetTxDateTime,
-                            'qty'              => $newQtyMasukStok,
-                            'divisi_tujuan_id' => $targetDivisiId,
-                            'total_harga'      => $totalHargaDiterima,
-                        ]);
-                    }
-                } else {
-                    $this->stockService->stockIn([
-                        'barang_id'        => $detail->barang_id,
-                        'gudang_tujuan_id' => 5,
-                        'divisi_tujuan_id' => $targetDivisiId,
-                        'qty'              => $newQtyMasukStok,
-                        'total_harga'      => $totalHargaDiterima,
-                        'source_type'      => 'pembelian_kejingga',
-                        'source_id'        => $pembelian->id,
-                        'user_id'          => auth()->id() ?? 1,
-                        'tanggal'          => $targetTxDateTime,
-                    ]);
-                }
+                // Sinkronkan atau buat transaksi_stok
+                $this->syncDetailTransaksiStok(
+                    $pembelian,
+                    (int) $detail->barang_id,
+                    $newQtyMasukStok,
+                    $totalHargaDiterima,
+                    $targetTxDateTime,
+                    $targetDivisiId,
+                    true
+                );
 
                 // Update penerimaan_pembelian header & detail
                 $penerimaan = \App\Models\PenerimaanPembelian::where('pembelian_id', $pembelian->id)->first();
@@ -1851,7 +1953,7 @@ class PembelianKejinggaController extends Controller
             }
 
             foreach ($pembelian->details as $detail) {
-                $itemDivisiId = $pembelian->divisi_id ?: (\App\Models\MasterGudang::resolveDivisiIdForBarang(5, $detail->barang_id) ?: 5);
+                $itemDivisiId = $pembelian->divisi_id ?: (\App\Models\MasterGudang::resolveDivisiIdForBarang(5, $detail->barang_id) ?: (\App\Models\GudangDivisi::where('gudang_id', 5)->value('id') ?: null));
 
                 $detailUpdate = [];
                 if (Schema::hasColumn('pembelian_detail', 'tanggal_diterima')) {
@@ -1873,14 +1975,20 @@ class PembelianKejinggaController extends Controller
                     $b->save();
                 }
 
+                $konv = floatval($detail->konversi_pembelian ?: 1);
+                $effectiveQty = floatval($detail->qty_diterima > 0 ? $detail->qty_diterima : $detail->qty);
+                $txQty = round($effectiveQty * $konv, 4);
+
                 // Transaksi stok
-                \App\Models\TransaksiStok::where('barang_id', $detail->barang_id)
-                    ->where('source_id', $pembelian->id)
-                    ->whereIn('source_type', ['pembelian_kejingga', 'pembelian', 'penerimaan_pembelian'])
-                    ->update([
-                        'tanggal'          => $targetDateTime,
-                        'divisi_tujuan_id' => $itemDivisiId,
-                    ]);
+                $this->syncDetailTransaksiStok(
+                    $pembelian,
+                    (int) $detail->barang_id,
+                    $txQty,
+                    (float) $detail->harga,
+                    $targetDateTime,
+                    $itemDivisiId,
+                    $effectiveQty > 0
+                );
 
                 // Reconcile
                 StokGudang::reconcileStockSummary($detail->barang_id, 5, $itemDivisiId);
