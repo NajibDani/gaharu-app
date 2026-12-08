@@ -1809,9 +1809,13 @@ class CentralKitchenProductionController extends Controller
 
             DB::commit();
             return redirect()->route('ck-produksi.index')->with('success', 'Hasil produksi Central Kitchen (' . count($workOrders) . ' WO) berhasil di-approve! Bahan setengah jadi telah otomatis masuk ke Divisi Kitchen outlet pemesan.');
-        } catch (\Exception $e) {
+        } catch (\Throwable $e) {
             DB::rollBack();
-            return redirect()->back()->with('error', 'Gagal memproses produksi CK batch: ' . $e->getMessage());
+            \Log::error('Error in CentralKitchenProductionController::storeAndApprove: ' . $e->getMessage(), [
+                'file' => $e->getFile(),
+                'line' => $e->getLine(),
+            ]);
+            return redirect()->back()->with('error', 'Gagal memproses produksi CK batch: ' . $e->getMessage() . ' (Baris ' . $e->getLine() . ')');
         }
     }
 
