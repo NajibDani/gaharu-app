@@ -161,9 +161,9 @@
 
             {{-- ========================================================================= --}}
             {{-- ========================================================================= --}}
-            {{-- HRD & PERSONALIA (Dapat diakses oleh Role HRD dan Super Admin) --}}
+            {{-- HRD & PERSONALIA (Hanya dapat diakses oleh Role HRD) --}}
             {{-- ========================================================================= --}}
-            @if($role === 'HRD' || $isSuperAdmin)
+            @if($role === 'HRD')
             <div class="menu-group {{ $hrdActive ? 'open' : '' }}">
                 <div class="menu-parent d-flex align-items-center justify-content-between toggle-accordion">
                     <div class="d-flex align-items-center">
