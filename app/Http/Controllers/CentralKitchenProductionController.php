@@ -1484,6 +1484,7 @@ class CentralKitchenProductionController extends Controller
             $hasFifoBreakdown = \Illuminate\Support\Facades\Schema::hasColumn('produksi_detail', 'fifo_breakdown');
             $defaultSupplierId = DB::table('suppliers')->value('id') ?? 1;
             $produkMap = MasterBarang::with('resepBtklBop')->whereIn('id', $request->produk_id)->get()->keyBy('id');
+            $needsBsjSync = false;
 
             foreach ($request->produk_id as $key => $produkId) {
                 $rawQty = floatval($request->qty_hasil[$key] ?? 0);
@@ -1660,43 +1661,9 @@ class CentralKitchenProductionController extends Controller
                         ]);
                     }
 
-                    // Jika pesanan berasal dari Outlet (bukan internal CK), langsung transfer ke Divisi Kitchen outlet terkait
-                    if (!$isInternalCk && $porsi > 0 && $pesananItem && $outletGudangId) {
-                        $woDate = DB::table('work_order_detail as wod_dt')
-                            ->join('work_order as wo_dt', 'wod_dt.work_order_id', '=', 'wo_dt.id')
-                            ->where('wod_dt.pesanan_id', $wod->pesanan_id)
-                            ->where('wod_dt.produk_id', $produkId)
-                            ->value('wo_dt.tanggal_wo');
-
-                        if (!$woDate) {
-                            $woDate = DB::table('work_order_detail as wod_dt')
-                                ->join('work_order as wo_dt', 'wod_dt.work_order_id', '=', 'wo_dt.id')
-                                ->where('wod_dt.pesanan_id', $wod->pesanan_id)
-                                ->value('wo_dt.tanggal_wo');
-                        }
-
-                        // Khusus BSJ: Tanggal masuk ke buku pembantu outlet sesuai tanggal permintaan outlet, bukan tanggal approval produksi
-                        $isBsjItem = DB::table('master_barang')->where('id', $produkId)->value('is_bahan_setengah_jadi');
-                        if ($isBsjItem && $pesananItem && $pesananItem->tanggal) {
-                            $timePart = $pesananItem->created_at ? date('H:i:s', strtotime($pesananItem->created_at)) : '08:00:00';
-                            $finalTransferDate = date('Y-m-d', strtotime($pesananItem->tanggal)) . ' ' . $timePart;
-                        } else {
-                            $prodDate = $request->tanggal_produksi ?: ($woDate ?: now());
-                            $finalTransferDate = $prodDate;
-                        }
-
-                        $this->transferBsjToOutletKitchen(
-                            $produksiId,
-                            $kodeProduksi,
-                            $pesananItem,
-                            $produkId,
-                            $porsi,
-                            $hppPerUnit,
-                            $gudangCkId,
-                            $outletGudangId,
-                            $kitchenDivId,
-                            $finalTransferDate
-                        );
+                    // Jika pesanan berasal dari Outlet (bukan internal CK), tandai untuk transfer ke Divisi Kitchen outlet terkait setelah loop selesai
+                    if (!$isInternalCk && $porsi > 0 && $pesananItem && $outletGudangId && $kitchenDivId) {
+                        $needsBsjSync = true;
                     }
 
                     $totalRealisasi = DB::table('alokasi_produksi_pesanan')
@@ -1745,26 +1712,14 @@ class CentralKitchenProductionController extends Controller
                         ]
                     );
 
-                    if (!$isInternalCk && $qtyHasil > 0 && $pesananItem && $outletGudangId) {
-                        $isBsjItem = DB::table('master_barang')->where('id', $produkId)->value('is_bahan_setengah_jadi');
-                        $transferDate = ($isBsjItem && $pesananItem && $pesananItem->tanggal)
-                            ? (date('Y-m-d', strtotime($pesananItem->tanggal)) . ' ' . ($pesananItem->created_at ? date('H:i:s', strtotime($pesananItem->created_at)) : '08:00:00'))
-                            : ($request->tanggal_produksi ?: now());
-
-                        $this->transferBsjToOutletKitchen(
-                            $produksiId,
-                            $kodeProduksi,
-                            $pesananItem,
-                            $produkId,
-                            $qtyHasil,
-                            $hppPerUnit,
-                            $gudangCkId,
-                            $outletGudangId,
-                            $kitchenDivId,
-                            $transferDate
-                        );
+                    if (!$isInternalCk && $qtyHasil > 0 && $pesananItem && $outletGudangId && $kitchenDivId) {
+                        $needsBsjSync = true;
                     }
                 }
+            }
+
+            if ($needsBsjSync) {
+                app(\App\Services\BsjTransferSyncService::class)->syncSingleProduksi((int) $produksiId);
             }
 
             // Periksa item-item yang tidak diproduksi (qty_hasil == 0) pada WO ini agar total qty dan HPP akurat
