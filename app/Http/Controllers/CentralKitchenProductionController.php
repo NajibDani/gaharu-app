@@ -1283,6 +1283,8 @@ class CentralKitchenProductionController extends Controller
             return back()->with('error', 'Gagal: Tidak ada Work Order Central Kitchen valid yang dipilih.')->withInput();
         }
 
+        @set_time_limit(300);
+
         DB::beginTransaction();
         try {
             $workOrders = WorkOrder::with('details.produk')->whereIn('id', $woIds)->lockForUpdate()->get();
@@ -1479,12 +1481,15 @@ class CentralKitchenProductionController extends Controller
             ]);
 
             $fifoService = app(\App\Services\FifoService::class);
+            $hasFifoBreakdown = \Illuminate\Support\Facades\Schema::hasColumn('produksi_detail', 'fifo_breakdown');
+            $defaultSupplierId = DB::table('suppliers')->value('id') ?? 1;
+            $produkMap = MasterBarang::with('resepBtklBop')->whereIn('id', $request->produk_id)->get()->keyBy('id');
 
             foreach ($request->produk_id as $key => $produkId) {
                 $rawQty = floatval($request->qty_hasil[$key] ?? 0);
                 if ($rawQty <= 0) continue;
 
-                $produk = MasterBarang::find($produkId);
+                $produk = $produkMap->get($produkId);
                 $unitChoice = $inputSatuanList[$key] ?? 'dasar';
                 $qtyHasil = $rawQty;
 
@@ -1564,7 +1569,7 @@ class CentralKitchenProductionController extends Controller
                     'created_at'  => now(),
                     'updated_at'  => now(),
                 ];
-                if (\Illuminate\Support\Facades\Schema::hasColumn('produksi_detail', 'fifo_breakdown')) {
+                if ($hasFifoBreakdown) {
                     $detailPayload['fifo_breakdown'] = json_encode($fifoBreakdownProduk);
                 }
                 DB::table('produksi_detail')->insert($detailPayload);
@@ -1581,13 +1586,9 @@ class CentralKitchenProductionController extends Controller
                     ]);
                 }
 
-                $supplierId  = DB::table('suppliers')->value('id') ?? 1;
-                $pembelianId = DB::table('pembelian')->value('id') ?? 1;
-                $pemDetailId = DB::table('pembelian_detail')->value('id') ?? 1;
-
                 StokGudangBatch::create([
                     'gudang_id'           => $gudangCkId,
-                    'supplier_id'         => $supplierId,
+                    'supplier_id'         => $defaultSupplierId,
                     'barang_id'           => $produkId,
                     'pembelian_id'        => null,
                     'pembelian_detail_id' => null,
