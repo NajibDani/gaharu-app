@@ -197,8 +197,37 @@
                                         @php
                                             $authUser = auth()->user();
                                             $isSuperAdminUser = $authUser && ($authUser->isSuperAdmin() || $authUser->username === 'superadmin');
+                                            $detailItems = $row->details->map(function($d) {
+                                                $itemObj = $d->produk ?? $d->barang;
+                                                $qty = floatval($d->qty ?? ($d->qty_rencana ?? 0));
+                                                $sub = floatval(($d->hpp_total && $d->hpp_total > 0) ? $d->hpp_total : ($d->subtotal ?? ($d->total_harga ?? 0)));
+                                                $hargaSatuan = $qty > 0 ? ($sub / $qty) : 0;
+                                                return [
+                                                    'nama'   => $itemObj->nama ?? '-',
+                                                    'kode'   => $itemObj->kode ?? '-',
+                                                    'satuan' => $itemObj->satuan ?? '-',
+                                                    'qty'    => $qty,
+                                                    'harga'  => $hargaSatuan,
+                                                    'subtotal' => $sub,
+                                                ];
+                                            })->values();
+                                            $detailPayload = [
+                                                'kode'             => $row->kode_produksi ?? '-',
+                                                'tgl_permintaan'   => $tglPermintaan,
+                                                'tgl_produksi'     => $tglProduksiWo,
+                                                'gudang_bahan'     => $row->gudangBahan->nama ?? 'Gudang Cold Kitchen',
+                                                'gudang_hasil'     => $outletNama,
+                                                'status_produksi'  => $row->status_produksi ?? 'Selesai',
+                                                'status_pembayaran'=> $isLunas ? 'LUNAS' : 'BELUM DIBAYAR',
+                                                'total'            => $rowTotal,
+                                                'items'            => $detailItems,
+                                            ];
                                         @endphp
                                         <div class="d-flex justify-content-center gap-1">
+                                            <button type="button" class="btn btn-sm btn-outline-primary btn-detail-transaksi px-2 py-1" style="font-size: 12px;" data-detail='@json($detailPayload)' title="Lihat Detail Transaksi">
+                                                <i class="bi bi-eye me-1"></i> Detail
+                                            </button>
+
                                             @if(!$isLunas)
                                                 <button type="button" class="btn btn-sm btn-outline-success btn-single-bayar px-2 py-1" style="font-size: 12px;" data-id="{{ $row->id }}" data-kode="{{ $row->kode_produksi }}" data-total="{{ number_format($rowTotal, 0, ',', '.') }}">
                                                     <i class="bi bi-credit-card me-1"></i> Bayar
@@ -292,6 +321,75 @@
                         </button>
                     </div>
                 </form>
+            </div>
+        </div>
+    </div>
+
+    {{-- MODAL DETAIL TRANSAKSI --}}
+    <div class="modal fade" id="modalDetailTransaksi" tabindex="-1" aria-labelledby="modalDetailTransaksiLabel" aria-hidden="true">
+        <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
+            <div class="modal-content border-0 shadow-lg">
+                <div class="modal-header bg-primary text-white">
+                    <h5 class="modal-title fw-bold" id="modalDetailTransaksiLabel">
+                        <i class="bi bi-receipt me-2"></i> Detail Transaksi: <span id="detailKodeProduksi">-</span>
+                    </h5>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body p-4">
+                    <div class="row g-3 mb-4 bg-light p-3 rounded border">
+                        <div class="col-md-4">
+                            <div class="small text-muted">Tanggal Permintaan</div>
+                            <div class="fw-semibold" id="detailTglPermintaan">-</div>
+                        </div>
+                        <div class="col-md-4">
+                            <div class="small text-muted">Tanggal Produksi WO</div>
+                            <div class="fw-semibold" id="detailTglProduksi">-</div>
+                        </div>
+                        <div class="col-md-4">
+                            <div class="small text-muted">Status Produksi / Bayar</div>
+                            <div>
+                                <span class="badge bg-secondary-subtle text-dark border" id="detailStatusProduksi">-</span>
+                                <span class="badge bg-primary-subtle text-primary border" id="detailStatusBayar">-</span>
+                            </div>
+                        </div>
+                        <div class="col-md-6">
+                            <div class="small text-muted">Gudang Bahan</div>
+                            <div class="fw-semibold" id="detailGudangBahan">-</div>
+                        </div>
+                        <div class="col-md-6">
+                            <div class="small text-muted">Gudang Hasil / Divisi</div>
+                            <div class="fw-semibold" id="detailGudangHasil">-</div>
+                        </div>
+                    </div>
+
+                    <h6 class="fw-bold mb-2 text-dark"><i class="bi bi-list-ul me-1"></i> Rincian Item Produksi</h6>
+                    <div class="table-responsive">
+                        <table class="table table-sm table-bordered align-middle mb-0">
+                            <thead class="table-light">
+                                <tr>
+                                    <th class="text-center" style="width: 45px;">No</th>
+                                    <th>Nama Produk</th>
+                                    <th class="text-end" style="width: 110px;">Qty</th>
+                                    <th class="text-center" style="width: 85px;">Satuan</th>
+                                    <th class="text-end" style="width: 130px;">Harga / HPP</th>
+                                    <th class="text-end" style="width: 140px;">Subtotal</th>
+                                </tr>
+                            </thead>
+                            <tbody id="detailItemsBody">
+                                <tr><td colspan="6" class="text-center text-muted py-3">Memuat data...</td></tr>
+                            </tbody>
+                            <tfoot class="table-light">
+                                <tr>
+                                    <th colspan="5" class="text-end">Total Nilai:</th>
+                                    <th class="text-end text-primary fw-bold" id="detailTotalNilai">Rp 0</th>
+                                </tr>
+                            </tfoot>
+                        </table>
+                    </div>
+                </div>
+                <div class="modal-footer bg-light px-4 py-2">
+                    <button type="button" class="btn btn-secondary btn-sm px-4" data-bs-dismiss="modal">Tutup</button>
+                </div>
             </div>
         </div>
     </div>
@@ -419,6 +517,44 @@
 
                     const modal = new bootstrap.Modal(document.getElementById('modalBayarBulk'));
                     modal.show();
+                });
+            });
+
+            // DETAIL TRANSAKSI MODAL
+            document.querySelectorAll('.btn-detail-transaksi').forEach(btn => {
+                btn.addEventListener('click', function () {
+                    const data = JSON.parse(this.dataset.detail || '{}');
+                    document.getElementById('detailKodeProduksi').textContent = data.kode || '-';
+                    document.getElementById('detailTglPermintaan').textContent = data.tgl_permintaan || '-';
+                    document.getElementById('detailTglProduksi').textContent = data.tgl_produksi || '-';
+                    document.getElementById('detailStatusProduksi').textContent = data.status_produksi || '-';
+                    document.getElementById('detailStatusBayar').textContent = data.status_pembayaran || '-';
+                    document.getElementById('detailGudangBahan').textContent = data.gudang_bahan || '-';
+                    document.getElementById('detailGudangHasil').textContent = data.gudang_hasil || '-';
+                    document.getElementById('detailTotalNilai').textContent = 'Rp ' + Number(data.total || 0).toLocaleString('id-ID');
+
+                    const tbody = document.getElementById('detailItemsBody');
+                    const items = data.items || [];
+                    if (items.length === 0) {
+                        tbody.innerHTML = '<tr><td colspan="6" class="text-center text-muted py-3">Tidak ada rincian item.</td></tr>';
+                    } else {
+                        tbody.innerHTML = items.map((item, idx) => `
+                            <tr>
+                                <td class="text-center">${idx + 1}</td>
+                                <td>
+                                    <div class="fw-semibold text-dark">${item.nama || '-'}</div>
+                                    <div class="small text-muted font-monospace">${item.kode || ''}</div>
+                                </td>
+                                <td class="text-end fw-semibold">${Number(item.qty || 0).toLocaleString('id-ID', { maximumFractionDigits: 2 })}</td>
+                                <td class="text-center">${item.satuan || '-'}</td>
+                                <td class="text-end">Rp ${Math.round(Number(item.harga || 0)).toLocaleString('id-ID')}</td>
+                                <td class="text-end fw-bold">Rp ${Math.round(Number(item.subtotal || 0)).toLocaleString('id-ID')}</td>
+                            </tr>
+                        `).join('');
+                    }
+
+                    const detailModal = new bootstrap.Modal(document.getElementById('modalDetailTransaksi'));
+                    detailModal.show();
                 });
             });
         });
