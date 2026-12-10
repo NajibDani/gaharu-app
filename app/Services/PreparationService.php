@@ -126,6 +126,7 @@ class PreparationService
                 'tanggal'     => $data['tanggal'],
                 'gudang_id'   => $data['gudang_id'],
                 'divisi_id'   => !empty($data['divisi_id']) ? $data['divisi_id'] : null,
+                'karyawan_id' => !empty($data['karyawan_id']) ? $data['karyawan_id'] : null,
                 'status'      => 'menunggu',
                 'total_biaya' => 0,
                 'keterangan'  => $data['keterangan'] ?? null,
@@ -200,9 +201,10 @@ class PreparationService
 
             $prep->update([
                 'tanggal'    => $data['tanggal'],
-                'gudang_id'  => $data['gudang_id'],
-                'divisi_id'  => !empty($data['divisi_id']) ? $data['divisi_id'] : null,
-                'keterangan' => $data['keterangan'] ?? null,
+                'gudang_id'   => $data['gudang_id'],
+                'divisi_id'   => !empty($data['divisi_id']) ? $data['divisi_id'] : null,
+                'karyawan_id' => !empty($data['karyawan_id']) ? $data['karyawan_id'] : null,
+                'keterangan'  => $data['keterangan'] ?? null,
                 'status'     => $wasApproved ? 'menunggu' : $prep->status, // temporarily set to menunggu if re-approving
             ]);
 

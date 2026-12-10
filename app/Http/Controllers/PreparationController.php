@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\GudangDivisi;
+use App\Models\Karyawan;
 use App\Models\MasterBarang;
 use App\Models\MasterGudang;
 use App\Models\Preparation;
@@ -126,11 +127,16 @@ class PreparationController extends Controller
             $bsjMaterials = $rawMaterials;
         }
 
+        $karyawans = Karyawan::select('id', 'nama_karyawan', 'outlet', 'departemen', 'jabatan')
+            ->orderBy('nama_karyawan')
+            ->get();
+
         return view('preparation-bahan.index', compact(
             'preparations',
             'tabCounts',
             'gudangs',
             'divisis',
+            'karyawans',
             'rawMaterials',
             'bsjMaterials',
             'tab'
@@ -144,9 +150,10 @@ class PreparationController extends Controller
     {
         $request->validate([
             'tanggal'   => 'required|date',
-            'gudang_id' => 'required|exists:master_gudang,id',
-            'divisi_id' => 'nullable|exists:gudang_divisi,id',
-            'inputs'    => 'required|array|min:1',
+            'gudang_id'   => 'required|exists:master_gudang,id',
+            'divisi_id'   => 'nullable|exists:gudang_divisi,id',
+            'karyawan_id' => 'required|exists:karyawan,id',
+            'inputs'      => 'required|array|min:1',
             'outputs'   => 'required|array|min:1',
         ]);
 
@@ -188,6 +195,7 @@ class PreparationController extends Controller
             'outputs.batch',
             'gudang',
             'divisi',
+            'karyawan',
             'creator.role',
             'approver.role',
         ])->findOrFail($id);
@@ -195,12 +203,13 @@ class PreparationController extends Controller
         return response()->json([
             'success' => true,
             'data'    => [
-                'id'           => $prep->id,
-                'kode'         => $prep->kode,
-                'tanggal'      => $prep->tanggal ? $prep->tanggal->format('d/m/Y') : '-',
-                'status'       => $prep->status,
-                'gudang_nama'  => $prep->gudang->nama ?? '-',
-                'divisi_nama'  => $prep->divisi->nama ?? null,
+                'id'            => $prep->id,
+                'kode'          => $prep->kode,
+                'tanggal'       => $prep->tanggal ? $prep->tanggal->format('d/m/Y') : '-',
+                'status'        => $prep->status,
+                'gudang_nama'   => $prep->gudang->nama ?? '-',
+                'divisi_nama'   => $prep->divisi->nama ?? null,
+                'karyawan_nama' => $prep->karyawan->nama_karyawan ?? null,
                 'keterangan'   => $prep->keterangan ?: '-',
                 'alasan_tolak' => $prep->alasan_tolak ?: null,
                 'creator_nama' => $prep->creator->name ?? ($prep->creator->nama ?? '-'),
@@ -267,9 +276,10 @@ class PreparationController extends Controller
                 'kode'       => $prep->kode,
                 'status'     => $prep->status,
                 'tanggal'    => $prep->tanggal ? $prep->tanggal->format('Y-m-d') : '',
-                'gudang_id'  => $prep->gudang_id,
-                'divisi_id'  => $prep->divisi_id,
-                'keterangan' => $prep->keterangan,
+                'gudang_id'   => $prep->gudang_id,
+                'divisi_id'   => $prep->divisi_id,
+                'karyawan_id' => $prep->karyawan_id,
+                'keterangan'  => $prep->keterangan,
                 'inputs'     => $prep->inputs->map(function ($in) {
                     return [
                         'barang_id' => $in->barang_id,
@@ -305,9 +315,10 @@ class PreparationController extends Controller
 
         $request->validate([
             'tanggal'   => 'required|date',
-            'gudang_id' => 'required|exists:master_gudang,id',
-            'divisi_id' => 'nullable|exists:gudang_divisi,id',
-            'inputs'    => 'required|array|min:1',
+            'gudang_id'   => 'required|exists:master_gudang,id',
+            'divisi_id'   => 'nullable|exists:gudang_divisi,id',
+            'karyawan_id' => 'required|exists:karyawan,id',
+            'inputs'      => 'required|array|min:1',
             'outputs'   => 'required|array|min:1',
         ]);
 

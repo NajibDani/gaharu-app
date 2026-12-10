@@ -365,13 +365,13 @@
                 </div>
                 <div class="modal-body p-4">
 
-                    {{-- Tanggal & Gudang --}}
+                    {{-- Tanggal, Gudang, Divisi & Staff --}}
                     <div class="row g-3 mb-4">
-                        <div class="col-md-4">
+                        <div class="col-md-3">
                             <label class="form-label fw-semibold small mb-1">Tanggal <span class="text-danger">*</span></label>
                             <input type="date" name="tanggal" class="form-control rounded-3" value="{{ date('Y-m-d') }}" required>
                         </div>
-                        <div class="col-md-4">
+                        <div class="col-md-3">
                             <label class="form-label fw-semibold small mb-1">Gudang / Outlet Asal <span class="text-danger">*</span></label>
                             <select name="gudang_id" id="create_gudang_id" class="form-select rounded-3" required onchange="handleGudangChange('create')">
                                 <option value="">-- Pilih Gudang Asal --</option>
@@ -380,9 +380,15 @@
                                 @endforeach
                             </select>
                         </div>
-                        <div class="col-md-4">
+                        <div class="col-md-3">
                             <label class="form-label fw-semibold small mb-1">Divisi Asal (Opsional)</label>
                             <select name="divisi_id" id="create_divisi_id" class="form-select rounded-3" onchange="handleDivisiChange('create')" disabled>
+                                <option value="">-- Pilih Gudang Asal Terlebih Dahulu --</option>
+                            </select>
+                        </div>
+                        <div class="col-md-3">
+                            <label class="form-label fw-semibold small mb-1">Staff Preparation <span class="text-danger">*</span></label>
+                            <select name="karyawan_id" id="create_karyawan_id" class="form-select rounded-3" required disabled>
                                 <option value="">-- Pilih Gudang Asal Terlebih Dahulu --</option>
                             </select>
                         </div>
@@ -484,13 +490,13 @@
                         </div>
                     </div>
 
-                    {{-- Tanggal & Gudang --}}
+                    {{-- Tanggal, Gudang, Divisi & Staff --}}
                     <div class="row g-3 mb-4">
-                        <div class="col-md-4">
+                        <div class="col-md-3">
                             <label class="form-label fw-semibold small mb-1">Tanggal <span class="text-danger">*</span></label>
                             <input type="date" name="tanggal" id="edit_tanggal" class="form-control rounded-3" required>
                         </div>
-                        <div class="col-md-4">
+                        <div class="col-md-3">
                             <label class="form-label fw-semibold small mb-1">Gudang / Outlet Asal <span class="text-danger">*</span></label>
                             <select name="gudang_id" id="edit_gudang_id" class="form-select rounded-3" required onchange="handleGudangChange('edit')">
                                 <option value="">-- Pilih Gudang Asal --</option>
@@ -499,9 +505,15 @@
                                 @endforeach
                             </select>
                         </div>
-                        <div class="col-md-4">
+                        <div class="col-md-3">
                             <label class="form-label fw-semibold small mb-1">Divisi Asal (Opsional)</label>
                             <select name="divisi_id" id="edit_divisi_id" class="form-select rounded-3" onchange="handleDivisiChange('edit')">
+                                <option value="">-- Pilih Gudang Asal Terlebih Dahulu --</option>
+                            </select>
+                        </div>
+                        <div class="col-md-3">
+                            <label class="form-label fw-semibold small mb-1">Staff Preparation <span class="text-danger">*</span></label>
+                            <select name="karyawan_id" id="edit_karyawan_id" class="form-select rounded-3" required disabled>
                                 <option value="">-- Pilih Gudang Asal Terlebih Dahulu --</option>
                             </select>
                         </div>
@@ -717,6 +729,7 @@
     const RAW_MATERIALS = @json($rawMaterials);
     const BSJ_MATERIALS = @json($bsjMaterials);
     const DIVISIS = @json($divisis);
+    const KARYAWANS = @json($karyawans);
 
     const rawMaterialSelectData = RAW_MATERIALS.map(b => ({
         id: String(b.id),
@@ -759,13 +772,66 @@
         }
     }
 
-    // Filter Divisi based on chosen Gudang
+    // Populate Staff Preparation options based on chosen Gudang (Outlet) and Divisi
+    function populateKaryawanOptions(prefix, selectedKaryawanId = null) {
+        const gudangSelect = document.getElementById(prefix + '_gudang_id');
+        const divisiSelect = document.getElementById(prefix + '_divisi_id');
+        const karyawanSelect = document.getElementById(prefix + '_karyawan_id');
+        if (!gudangSelect || !karyawanSelect) return;
+
+        const selectedGudangId = gudangSelect.value;
+        if (!selectedGudangId) {
+            karyawanSelect.innerHTML = '<option value="">-- Pilih Gudang Asal Terlebih Dahulu --</option>';
+            karyawanSelect.disabled = true;
+            return;
+        }
+
+        const gudangText = (gudangSelect.options[gudangSelect.selectedIndex]?.text || '').toLowerCase();
+        let outletFilter = null;
+        if (gudangText.includes('gaharu')) {
+            outletFilter = 'gaharu';
+        } else if (gudangText.includes('kejingga')) {
+            outletFilter = 'kejingga';
+        }
+
+        const selectedDivisiId = divisiSelect ? divisiSelect.value : '';
+        let divisiText = '';
+        if (selectedDivisiId && divisiSelect && divisiSelect.selectedIndex >= 0) {
+            divisiText = (divisiSelect.options[divisiSelect.selectedIndex]?.text || '').toLowerCase().trim();
+        }
+
+        const matchingKaryawans = KARYAWANS.filter(k => {
+            if (outletFilter && (k.outlet || '').toLowerCase() !== outletFilter) {
+                return false;
+            }
+            if (divisiText) {
+                const dept = (k.departemen || '').toLowerCase();
+                const jab = (k.jabatan || '').toLowerCase();
+                return dept.includes(divisiText) || jab.includes(divisiText) ||
+                       (dept && divisiText.includes(dept)) || (jab && divisiText.includes(jab));
+            }
+            return true;
+        });
+
+        karyawanSelect.disabled = false;
+        let html = '<option value="">-- Pilih Staff --</option>';
+        matchingKaryawans.forEach(k => {
+            const isSelected = (selectedKaryawanId && selectedKaryawanId == k.id) ? 'selected' : '';
+            const label = k.jabatan ? `${k.nama_karyawan} (${k.jabatan})` : k.nama_karyawan;
+            html += `<option value="${k.id}" ${isSelected}>${label}</option>`;
+        });
+        karyawanSelect.innerHTML = html;
+    }
+
+    // Filter Divisi & Staff based on chosen Gudang
     function handleGudangChange(prefix) {
         populateDivisiOptions(prefix);
+        populateKaryawanOptions(prefix);
         refreshAllStockLabels(prefix);
     }
 
     function handleDivisiChange(prefix) {
+        populateKaryawanOptions(prefix);
         refreshAllStockLabels(prefix);
     }
 
@@ -1354,11 +1420,15 @@
                                 <small class="text-muted d-block">Status</small>
                                 <div>${statusBadge}</div>
                             </div>
-                            <div class="col-sm-6 col-md-6 mt-2">
+                            <div class="col-sm-6 col-md-4 mt-2">
+                                <small class="text-muted d-block">Staff Preparation</small>
+                                <span class="text-dark fw-semibold">${d.karyawan_nama || '-'}</span>
+                            </div>
+                            <div class="col-sm-6 col-md-4 mt-2">
                                 <small class="text-muted d-block">Dibuat Oleh</small>
                                 <span class="text-dark">${d.creator_nama}</span>
                             </div>
-                            <div class="col-sm-6 col-md-6 mt-2">
+                            <div class="col-sm-6 col-md-4 mt-2">
                                 <small class="text-muted d-block">Disetujui / Ditolak Oleh</small>
                                 <span class="text-dark">${d.approver_nama ? d.approver_nama + ' (' + d.approved_at + ')' : '-'}</span>
                             </div>
@@ -1437,6 +1507,7 @@
                 document.getElementById('edit_tanggal').value = d.tanggal;
                 document.getElementById('edit_gudang_id').value = d.gudang_id;
                 populateDivisiOptions('edit', d.divisi_id || null);
+                populateKaryawanOptions('edit', d.karyawan_id || null);
                 document.getElementById('edit_keterangan').value = d.keterangan || '';
 
                 const approvedWarning = document.getElementById('edit-approved-warning');
@@ -1493,6 +1564,7 @@
         addInputRow('create');
         addOutputRow('create');
         populateDivisiOptions('create');
+        populateKaryawanOptions('create');
 
         const createModalEl = document.getElementById('modalCreatePreparation');
         if (createModalEl) {

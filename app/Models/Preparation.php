@@ -16,6 +16,7 @@ class Preparation extends Model
         'tanggal',
         'gudang_id',
         'divisi_id',
+        'karyawan_id',
         'status',
         'total_biaya',
         'keterangan',
@@ -49,6 +50,11 @@ class Preparation extends Model
     public function divisi()
     {
         return $this->belongsTo(GudangDivisi::class, 'divisi_id');
+    }
+
+    public function karyawan()
+    {
+        return $this->belongsTo(Karyawan::class, 'karyawan_id');
     }
 
     public function creator()
