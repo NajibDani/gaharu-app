@@ -28,6 +28,7 @@ class LaporanPersediaanController extends Controller
         $isSuperAdmin = $user && $user->isSuperAdmin();
 
         $suppliers = Supplier::orderBy('nama')->get();
+        $kategoris = \App\Models\Kategori::orderBy('nama')->get();
 
         // Handle alias outlet_id
         if ($request->filled('outlet_id') && !$request->filled('gudang_id')) {
@@ -97,6 +98,12 @@ class LaporanPersediaanController extends Controller
         if ($request->filled('metode_pembayaran')) {
             $query->where('metode_pembayaran', $request->metode_pembayaran);
         }
+        if ($request->filled('kategori_id')) {
+            $kategoriId = (int) $request->kategori_id;
+            $query->whereHas('details.barang', function ($q) use ($kategoriId) {
+                $q->where('kategori_id', $kategoriId);
+            });
+        }
 
         $data = $query->get();
 
@@ -139,7 +146,7 @@ class LaporanPersediaanController extends Controller
         }
 
         return view('laporanpersediaan.pembelian', compact(
-            'data', 'suppliers', 'gudangs', 'divisis',
+            'data', 'suppliers', 'gudangs', 'divisis', 'kategoris',
             'totalNilai', 'totalTransaksi',
             'totalCod', 'totalTermin', 'totalDp', 'belumDicatat',
             'bySupplier', 'request'

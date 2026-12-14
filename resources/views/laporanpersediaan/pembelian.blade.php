@@ -56,11 +56,20 @@
                                 <option value="dp"     {{ request('metode_pembayaran') === 'dp'     ? 'selected' : '' }}>DP</option>
                             </select>
                         </div>
+                        <div class="col-12 col-sm-6 col-md-2">
+                            <label class="form-label fw-semibold text-muted" style="font-size:12px;">KATEGORI BARANG</label>
+                            <select name="kategori_id" class="form-select form-select-sm">
+                                <option value="">Semua Kategori</option>
+                                @foreach($kategoris as $k)
+                                    <option value="{{ $k->id }}" {{ request('kategori_id') == $k->id ? 'selected' : '' }}>{{ $k->nama }}</option>
+                                @endforeach
+                            </select>
+                        </div>
                     </div>
 
                     <div class="d-flex justify-content-between align-items-center mt-3 pt-2 border-top">
                         <div class="text-muted" style="font-size: 12px;">
-                            @if(request()->anyFilled(['dari', 'sampai', 'gudang_id', 'divisi_id', 'supplier_id', 'metode_pembayaran']))
+                            @if(request()->anyFilled(['dari', 'sampai', 'gudang_id', 'divisi_id', 'supplier_id', 'metode_pembayaran', 'kategori_id']))
                                 <span class="badge bg-light text-dark border me-2"><i class="bi bi-funnel-fill text-warning me-1"></i>Filter Aktif</span>
                                 <a href="{{ route('laporan.pembelian') }}" class="text-decoration-none text-danger fw-semibold">
                                     <i class="bi bi-x-circle me-1"></i>Reset Filter
