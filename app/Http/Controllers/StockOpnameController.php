@@ -138,6 +138,15 @@ class StockOpnameController extends Controller
         $divisiId = $request->divisi_id;
         $opnameId = $request->opname_id;
 
+        if ($request->boolean('refresh')) {
+            \App\Http\Controllers\StokGudangController::autoHealApprovedCkProductionTransfers(
+                null,
+                (int) $gudangId,
+                $divisiId ? (int) $divisiId : null,
+                true
+            );
+        }
+
         $barang = DB::table('master_barang')
             ->leftJoin('kategori', 'master_barang.kategori_id', '=', 'kategori.id')
             ->leftJoin('stok_gudang', function ($join) use ($gudangId, $divisiId) {

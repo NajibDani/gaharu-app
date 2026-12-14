@@ -497,7 +497,8 @@ function refreshStokSaatIni() {
             body: JSON.stringify({
                 gudang_id: gudangId,
                 divisi_id: divisiId || null,
-                tanggal: document.getElementById('tanggal') ? document.getElementById('tanggal').value : null
+                tanggal: document.getElementById('tanggal') ? document.getElementById('tanggal').value : null,
+                refresh: true
             })
         }
     )
