@@ -434,6 +434,7 @@ Route::get('/resep/import/template', [ResepBtklBopController::class, 'importTemp
             Route::post('/pengeluaran-bahan-baku-kejingga/cetak-invoice', [\App\Http\Controllers\LaporanCustomController::class, 'cetakInvoicePbkKejingga'])->name('pbk-kejingga.cetak-invoice-post');
             Route::get('/pengeluaran-produksi-ck-kejingga', [\App\Http\Controllers\LaporanCustomController::class, 'pengeluaranProduksiCentralKitchenKejingga'])->name('produksi-ck-kejingga');
             Route::post('/pengeluaran-produksi-ck-kejingga/bayar', [\App\Http\Controllers\LaporanCustomController::class, 'prosesBayarProduksiCkKejingga'])->name('produksi-ck-kejingga.bayar');
+            Route::post('/pengeluaran-produksi-ck-kejingga/refresh-hpp', [\App\Http\Controllers\LaporanCustomController::class, 'refreshHppProduksiCkKejingga'])->name('produksi-ck-kejingga.refresh-hpp');
             Route::get('/pengeluaran-produksi-ck-kejingga/cetak-invoice', [\App\Http\Controllers\LaporanCustomController::class, 'cetakInvoiceProduksiCkKejingga'])->name('produksi-ck-kejingga.cetak-invoice');
             Route::get('/pengeluaran-produksi-cold-kejingga', [\App\Http\Controllers\LaporanCustomController::class, 'pengeluaranProduksiColdKitchenKejingga'])->name('produksi-cold-kejingga');
             Route::post('/pengeluaran-produksi-cold-kejingga/bayar', [\App\Http\Controllers\LaporanCustomController::class, 'prosesBayarProduksiColdKejingga'])->name('produksi-cold-kejingga.bayar');

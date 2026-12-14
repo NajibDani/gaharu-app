@@ -524,6 +524,103 @@ class LaporanCustomController extends Controller
         return view('laporan_custom.pengeluaran_produksi_ck_kejingga', compact('data', 'statusPembayaran'));
     }
 
+    public function refreshHppProduksiCkKejingga(Request $request)
+    {
+        $hasColumnStatus = \Illuminate\Support\Facades\Schema::hasColumn('produksi', 'status_pembayaran');
+        $hasColKeterangan = \Illuminate\Support\Facades\Schema::hasColumn('produksi', 'keterangan');
+        $hasColCatatan = \Illuminate\Support\Facades\Schema::hasColumn('produksi', 'catatan');
+
+        $query = Produksi::with(['details', 'pesanan', 'alokasiPesanan.pesanan'])
+            ->where(function ($q) use ($hasColumnStatus, $hasColKeterangan, $hasColCatatan) {
+                $hasCond = false;
+                if ($hasColumnStatus) {
+                    $q->whereIn('status_pembayaran', ['lunas', 'Lunas']);
+                    $hasCond = true;
+                }
+                if ($hasColKeterangan) {
+                    $hasCond ? $q->orWhere('keterangan', 'like', '%"status_pembayaran":"lunas"%') : $q->where('keterangan', 'like', '%"status_pembayaran":"lunas"%');
+                    $hasCond = true;
+                }
+                if ($hasColCatatan) {
+                    $hasCond ? $q->orWhere('catatan', 'like', '%"status_pembayaran":"lunas"%') : $q->where('catatan', 'like', '%"status_pembayaran":"lunas"%');
+                }
+            });
+
+        if ($request->filled('start_date') && $request->filled('end_date')) {
+            $startDate = $request->start_date;
+            $endDate = $request->end_date;
+            $query->where(function ($q) use ($startDate, $endDate) {
+                $q->whereHas('pesanan', fn($pq) => $pq->whereBetween('tanggal', [$startDate, $endDate]))
+                  ->orWhereHas('alokasiPesanan.pesanan', fn($pq) => $pq->whereBetween('tanggal', [$startDate, $endDate]))
+                  ->orWhereBetween('tanggal_mulai', [$startDate, $endDate]);
+            });
+        }
+
+        $productions = $query->get();
+        $fixedCount = 0;
+
+        DB::transaction(function () use ($productions, &$fixedCount) {
+            foreach ($productions as $prod) {
+                $pesananIds = collect([$prod->pesanan_id]);
+                if ($prod->alokasiPesanan) {
+                    $pesananIds = $pesananIds->merge($prod->alokasiPesanan->pluck('pesanan_id'));
+                }
+                $pesananIds = $pesananIds->filter()->unique()->values();
+                if ($pesananIds->isEmpty()) {
+                    continue;
+                }
+
+                // Nominal yang benar-benar dibayarkan tercatat di tabel pembayaran
+                $paidTotal = (float) \App\Models\Pembayaran::whereIn('pesanan_id', $pesananIds)->sum('jumlah_bayar');
+                if ($paidTotal <= 0) {
+                    continue;
+                }
+
+                $details = $prod->details;
+                if ($details->isEmpty()) {
+                    continue;
+                }
+
+                $currentTotal = (float) $details->sum(function ($d) {
+                    return ($d->hpp_total && $d->hpp_total > 0) ? (float) $d->hpp_total : (float) ($d->subtotal ?? ($d->total_harga ?? 0));
+                });
+
+                if (abs($currentTotal - $paidTotal) <= 1) {
+                    continue;
+                }
+
+                // Sesuaikan hpp_total pada detail produksi secara proporsional agar totalnya sama persis dengan nominal saat dibayar
+                $count = $details->count();
+                $running = 0.0;
+                foreach ($details as $idx => $d) {
+                    $orig = ($d->hpp_total && $d->hpp_total > 0) ? (float) $d->hpp_total : (float) ($d->subtotal ?? ($d->total_harga ?? 0));
+                    if ($idx === $count - 1) {
+                        $newHpp = round($paidTotal - $running, 2);
+                    } else {
+                        $ratio = $currentTotal > 0 ? ($orig / $currentTotal) : (1 / $count);
+                        $newHpp = round($paidTotal * $ratio, 2);
+                        $running += $newHpp;
+                    }
+
+                    $qty = (float) ($d->qty ?? $d->jumlah ?? 0);
+                    $updateData = ['hpp_total' => $newHpp];
+                    if ($qty > 0 && \Illuminate\Support\Facades\Schema::hasColumn('produksi_detail', 'hpp_per_unit')) {
+                        $updateData['hpp_per_unit'] = round($newHpp / $qty, 4);
+                    }
+                    DB::table('produksi_detail')->where('id', $d->id)->update($updateData);
+                }
+
+                $fixedCount++;
+            }
+        });
+
+        return redirect()->route('laporan.laporan-custom.produksi-ck-kejingga', [
+            'start_date' => $request->start_date,
+            'end_date' => $request->end_date,
+            'status_pembayaran' => $request->status_pembayaran ?? 'semua',
+        ])->with('success', "Sinkronisasi HPP selesai. {$fixedCount} transaksi Lunas disesuaikan agar sama dengan nominal saat dibayar.");
+    }
+
     public function prosesBayarProduksiCkKejingga(Request $request)
     {
         $request->validate([

@@ -33,12 +33,31 @@
                         </select>
                     </div>
 
-                    <div class="col-12 col-md-3">
+                    <div class="col-12 col-md-4 d-flex gap-2">
                         <button type="submit" class="btn text-white btn-sm px-4 fw-semibold shadow-sm" style="background-color: #2563eb; border: none; height: 38px;">
                             <i class="bi bi-search me-1"></i> Tampilkan
                         </button>
+                        <button type="button" id="btnRefreshHpp" onclick="submitRefreshHpp()" class="btn btn-outline-primary btn-sm px-3 fw-semibold shadow-sm" style="height: 38px;" title="Sinkronkan HPP transaksi Lunas agar sesuai nominal saat dibayar">
+                            <i class="bi bi-arrow-repeat me-1"></i> Refresh HPP Terbayar
+                        </button>
                     </div>
                 </form>
+                <form id="formRefreshHpp" method="POST" action="{{ route('laporan.laporan-custom.produksi-ck-kejingga.refresh-hpp') }}" class="d-none">
+                    @csrf
+                    <input type="hidden" name="start_date" value="{{ request('start_date') }}">
+                    <input type="hidden" name="end_date" value="{{ request('end_date') }}">
+                    <input type="hidden" name="status_pembayaran" value="{{ $statusPembayaran ?? 'semua' }}">
+                </form>
+                <script>
+                    function submitRefreshHpp() {
+                        const btn = document.getElementById('btnRefreshHpp');
+                        if (btn) {
+                            btn.disabled = true;
+                            btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span> Menyinkronkan...';
+                        }
+                        document.getElementById('formRefreshHpp').submit();
+                    }
+                </script>
             </div>
         </div>
 
