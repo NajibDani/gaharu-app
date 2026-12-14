@@ -561,56 +561,9 @@ class LaporanCustomController extends Controller
 
         DB::transaction(function () use ($productions, &$fixedCount) {
             foreach ($productions as $prod) {
-                $pesananIds = collect([$prod->pesanan_id]);
-                if ($prod->alokasiPesanan) {
-                    $pesananIds = $pesananIds->merge($prod->alokasiPesanan->pluck('pesanan_id'));
+                if ($this->syncPaidHppForProduksi($prod)) {
+                    $fixedCount++;
                 }
-                $pesananIds = $pesananIds->filter()->unique()->values();
-                if ($pesananIds->isEmpty()) {
-                    continue;
-                }
-
-                // Nominal yang benar-benar dibayarkan tercatat di tabel pembayaran
-                $paidTotal = (float) \App\Models\Pembayaran::whereIn('pesanan_id', $pesananIds)->sum('jumlah_bayar');
-                if ($paidTotal <= 0) {
-                    continue;
-                }
-
-                $details = $prod->details;
-                if ($details->isEmpty()) {
-                    continue;
-                }
-
-                $currentTotal = (float) $details->sum(function ($d) {
-                    return ($d->hpp_total && $d->hpp_total > 0) ? (float) $d->hpp_total : (float) ($d->subtotal ?? ($d->total_harga ?? 0));
-                });
-
-                if (abs($currentTotal - $paidTotal) <= 1) {
-                    continue;
-                }
-
-                // Sesuaikan hpp_total pada detail produksi secara proporsional agar totalnya sama persis dengan nominal saat dibayar
-                $count = $details->count();
-                $running = 0.0;
-                foreach ($details as $idx => $d) {
-                    $orig = ($d->hpp_total && $d->hpp_total > 0) ? (float) $d->hpp_total : (float) ($d->subtotal ?? ($d->total_harga ?? 0));
-                    if ($idx === $count - 1) {
-                        $newHpp = round($paidTotal - $running, 2);
-                    } else {
-                        $ratio = $currentTotal > 0 ? ($orig / $currentTotal) : (1 / $count);
-                        $newHpp = round($paidTotal * $ratio, 2);
-                        $running += $newHpp;
-                    }
-
-                    $qty = (float) ($d->qty ?? $d->jumlah ?? 0);
-                    $updateData = ['hpp_total' => $newHpp];
-                    if ($qty > 0 && \Illuminate\Support\Facades\Schema::hasColumn('produksi_detail', 'hpp_per_unit')) {
-                        $updateData['hpp_per_unit'] = round($newHpp / $qty, 4);
-                    }
-                    DB::table('produksi_detail')->where('id', $d->id)->update($updateData);
-                }
-
-                $fixedCount++;
             }
         });
 
@@ -619,6 +572,60 @@ class LaporanCustomController extends Controller
             'end_date' => $request->end_date,
             'status_pembayaran' => $request->status_pembayaran ?? 'semua',
         ])->with('success', "Sinkronisasi HPP selesai. {$fixedCount} transaksi Lunas disesuaikan agar sama dengan nominal saat dibayar.");
+    }
+
+    private function syncPaidHppForProduksi(Produksi $prod): bool
+    {
+        $pesananIds = collect([$prod->pesanan_id]);
+        if ($prod->alokasiPesanan) {
+            $pesananIds = $pesananIds->merge($prod->alokasiPesanan->pluck('pesanan_id'));
+        }
+        $pesananIds = $pesananIds->filter()->unique()->values();
+        if ($pesananIds->isEmpty()) {
+            return false;
+        }
+
+        $paidTotal = (float) \App\Models\Pembayaran::whereIn('pesanan_id', $pesananIds)->sum('jumlah_bayar');
+        if ($paidTotal <= 0) {
+            return false;
+        }
+
+        $details = $prod->details;
+        if ($details->isEmpty()) {
+            return false;
+        }
+
+        $currentTotal = (float) $details->sum(function ($d) {
+            return ($d->hpp_total && $d->hpp_total > 0) ? (float) $d->hpp_total : (float) ($d->subtotal ?? ($d->total_harga ?? 0));
+        });
+
+        if (abs($currentTotal - $paidTotal) <= 1) {
+            return false;
+        }
+
+        $count = $details->count();
+        $running = 0.0;
+        $hasHppPerUnit = \Illuminate\Support\Facades\Schema::hasColumn('produksi_detail', 'hpp_per_unit');
+
+        foreach ($details as $idx => $d) {
+            $orig = ($d->hpp_total && $d->hpp_total > 0) ? (float) $d->hpp_total : (float) ($d->subtotal ?? ($d->total_harga ?? 0));
+            if ($idx === $count - 1) {
+                $newHpp = round($paidTotal - $running, 2);
+            } else {
+                $ratio = $currentTotal > 0 ? ($orig / $currentTotal) : (1 / $count);
+                $newHpp = round($paidTotal * $ratio, 2);
+                $running += $newHpp;
+            }
+
+            $qty = (float) ($d->qty ?? $d->jumlah ?? 0);
+            $updateData = ['hpp_total' => $newHpp];
+            if ($qty > 0 && $hasHppPerUnit) {
+                $updateData['hpp_per_unit'] = round($newHpp / $qty, 4);
+            }
+            DB::table('produksi_detail')->where('id', $d->id)->update($updateData);
+        }
+
+        return true;
     }
 
     public function prosesBayarProduksiCkKejingga(Request $request)
@@ -781,6 +788,17 @@ class LaporanCustomController extends Controller
         $transactions = collect();
         $fifoService = app(\App\Services\FifoService::class);
         $hppRecalculated = false;
+
+        if ($request->has('reset_hpp_lunas') && !empty($prodIds)) {
+            $lunasProds = Produksi::with(['details', 'pesanan', 'alokasiPesanan.pesanan'])
+                ->whereIn('id', $prodIds)
+                ->get();
+            foreach ($lunasProds as $pObj) {
+                if ($pObj->isLunas()) {
+                    $this->syncPaidHppForProduksi($pObj);
+                }
+            }
+        }
 
         if ($request->has('refresh_hpp') || $request->has('recalculate')) {
             \App\Services\FifoService::clearHargaCache();

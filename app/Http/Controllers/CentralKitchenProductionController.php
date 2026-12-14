@@ -896,6 +896,9 @@ class CentralKitchenProductionController extends Controller
             $qtyProduksiMap = [];
             $stokTerpakaiNotes = [];
 
+            [$outletGudangId, ] = $this->resolveTargetOutletAndDivisi($pesanan);
+            $isInternalCk = (!$outletGudangId || $outletGudangId == $gudangCkId);
+
             foreach ($pesanan->details as $pd) {
                 $qtyOrder = isset($qtyMap[$pd->produk_id]) && $qtyMap[$pd->produk_id] > 0
                     ? $qtyMap[$pd->produk_id]
@@ -906,7 +909,9 @@ class CentralKitchenProductionController extends Controller
                     continue;
                 }
 
-                $stokBsjCk = max(0, floatval(StokGudang::where('gudang_id', $gudangCkId)->where('barang_id', $pd->produk_id)->sum('jumlah') ?? 0));
+                $stokBsjCk = $isInternalCk
+                    ? 0
+                    : max(0, floatval(StokGudang::where('gudang_id', $gudangCkId)->where('barang_id', $pd->produk_id)->sum('jumlah') ?? 0));
                 $pakaiStok = min($qtyOrder, $stokBsjCk);
                 $qtyKurang = max(0, $qtyOrder - $pakaiStok);
                 $qtyProduksiMap[$pd->produk_id] = $qtyKurang;

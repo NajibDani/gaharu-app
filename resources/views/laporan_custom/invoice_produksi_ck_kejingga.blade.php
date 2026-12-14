@@ -392,7 +392,11 @@
             </a>
         </div>
         <div style="display: flex; gap: 8px;">
-            @if(!$isLunas)
+            @if($isLunas)
+                <a href="{{ request()->fullUrlWithQuery(['reset_hpp_lunas' => 1]) }}" class="btn-toolbar" style="background-color: #f59e0b; color: white;" title="Kembalikan nominal HPP sesuai dengan nominal saat dibayar">
+                    &#8635; Reset HPP Terbayar
+                </a>
+            @else
                 <a href="{{ request()->fullUrlWithQuery(['refresh_hpp' => 1]) }}" class="btn-toolbar" style="background-color: #f59e0b; color: white;" title="Muat ulang & perbarui kalkulasi HPP invoice dengan resep/harga bahan terkini">
                     &#8635; Refresh / Update HPP
                 </a>
