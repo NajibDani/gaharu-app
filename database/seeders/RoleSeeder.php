@@ -18,6 +18,7 @@ class RoleSeeder extends Seeder
         Role::updateOrCreate(['nama' => 'Operasional Gaharu']);
         Role::updateOrCreate(['nama' => 'Operasional Kejingga']);
         Role::updateOrCreate(['nama' => 'Management']);
+        Role::updateOrCreate(['nama' => 'programmer']);
 
         // Legacy / Alias roles
         Role::updateOrCreate(['nama' => 'Kepala Outlet Gaharu']);

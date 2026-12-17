@@ -160,7 +160,7 @@ class Penggajian extends Model
     public function karyawan(): BelongsTo
     {
         // Pastikan model Karyawan sudah di-import di atas atau tulis lengkap path-nya
-        return $this->belongsTo(Karyawan::class, 'karyawan_id', 'id');
+        return $this->belongsTo(Karyawan::class, 'karyawan_id', 'id')->withTrashed();
     }
 
     public function journal(): BelongsTo
@@ -290,7 +290,7 @@ class Penggajian extends Model
     public static function getDateRangeForPayroll($karyawan, string $periodeBulanTahun, $pilihanPeriode = 1, ?self $payroll = null): array
     {
         if (is_numeric($karyawan)) {
-            $karyawan = Karyawan::find($karyawan);
+            $karyawan = Karyawan::withTrashed()->find($karyawan);
         }
 
         $carbonPeriode = Carbon::parse($periodeBulanTahun . '-01');
@@ -393,7 +393,7 @@ class Penggajian extends Model
     public static function hitungPotonganTerlambat($karyawan, $periodeBulanTahun, $pilihanPeriode = 1): float
     {
         if (is_numeric($karyawan)) {
-            $karyawan = Karyawan::find($karyawan);
+            $karyawan = Karyawan::withTrashed()->find($karyawan);
         }
         if (!$karyawan) {
             return 0.0;

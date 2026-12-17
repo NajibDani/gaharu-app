@@ -37,7 +37,7 @@ class Keterlambatan extends Model
 
     public function karyawan(): BelongsTo
     {
-        return $this->belongsTo(Karyawan::class, 'karyawan_id', 'id');
+        return $this->belongsTo(Karyawan::class, 'karyawan_id', 'id')->withTrashed();
     }
 
     /**

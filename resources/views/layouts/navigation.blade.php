@@ -5,6 +5,8 @@
     $roleMap = [
         'Superadmin'             => 'Super Admin',
         'Administrator'          => 'Super Admin',
+        'programmer'             => 'Super Admin',
+        'Programmer'             => 'Super Admin',
         'Bagian Produksi'        => 'Central Kitchen',
         'Kepala Outlet Gaharu'   => 'Operasional Gaharu',
         'Kepala Outlet Kejingga' => 'Operasional Kejingga',
@@ -163,7 +165,7 @@
             {{-- ========================================================================= --}}
             {{-- HRD & PERSONALIA (Hanya dapat diakses oleh Role HRD) --}}
             {{-- ========================================================================= --}}
-            @if($role === 'HRD')
+            @if(in_array($role, ['HRD', 'programmer', 'Programmer']))
             <div class="menu-group {{ $hrdActive ? 'open' : '' }}">
                 <div class="menu-parent d-flex align-items-center justify-content-between toggle-accordion">
                     <div class="d-flex align-items-center">

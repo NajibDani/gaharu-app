@@ -25,6 +25,8 @@ class CheckRole
         $roleMap = [
             'Superadmin'          => 'Super Admin',
             'Administrator'       => 'Super Admin',
+            'programmer'          => 'Super Admin',
+            'Programmer'          => 'Super Admin',
             'Bagian Produksi'     => 'Central Kitchen',
             'Kepala Outlet Gaharu'  => 'Operasional Gaharu',
             'Kepala Outlet Kejingga' => 'Operasional Kejingga',
