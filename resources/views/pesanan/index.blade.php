@@ -442,7 +442,7 @@
             </div>
 
             {{-- DESKTOP TABLE VIEW (Tampil di Tablet & PC >= 768px) --}}
-            <div class="table-responsive d-none d-md-block">
+            <div class="table-responsive d-none d-lg-block">
                 <table class="table table-hover align-middle mb-0">
                     <thead class="table-custom-header">
                         <tr>
@@ -989,7 +989,7 @@
             </div>
 
             {{-- MOBILE CARD VIEW (Tampil di Layar Kecil & HP < 768px) --}}
-            <div class="d-block d-md-none bg-light p-2.5 p-sm-3">
+            <div class="d-block d-lg-none bg-light p-2.5 p-sm-3">
                 {{-- Header Bar Kartu Mobile: Pilih Semua & Info Total --}}
                 <div class="card border-0 shadow-sm rounded-3 p-3 mb-3 bg-white">
                     <div class="d-flex justify-content-between align-items-center">
