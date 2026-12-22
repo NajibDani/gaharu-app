@@ -6,7 +6,7 @@
         .table-responsive {
             overflow: visible !important;
         }
-        @media (min-width: 768px) and (max-width: 1399.98px) {
+        @media (min-width: 768px) {
             .table-responsive {
                 overflow-x: auto !important;
                 -webkit-overflow-scrolling: touch;
