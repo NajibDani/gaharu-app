@@ -936,28 +936,84 @@
             }
         });
 
-        // Auto Keep-Alive: Ping server setiap 10 menit agar sesi tidak expired saat tab dibuka lama di tablet/HP/PC
-        setInterval(function() {
-            fetch("{{ route('ping-session') }}", {
-                headers: { 'Accept': 'application/json' }
-            })
-            .then(response => {
-                if (response.status === 419 || response.status === 401) {
-                    window.location.href = "{{ route('login') }}";
-                }
-                return response.json();
-            })
-            .then(data => {
-                if (data && data.csrf) {
-                    let metaCsrf = document.querySelector('meta[name="csrf-token"]');
-                    if (metaCsrf) metaCsrf.setAttribute('content', data.csrf);
-                    document.querySelectorAll('input[name="_token"]').forEach(input => {
-                        input.value = data.csrf;
-                    });
-                }
-            })
-            .catch(() => {});
-        }, 10 * 60 * 1000);
+        // Global Session Timeout, Request Timeout (15s), & 401/419 Handler
+        (function() {
+            const loginUrl = "{{ route('login') }}";
+            const pingUrl = "{{ route('ping-session') }}";
+            let isRedirectingToLogin = false;
+
+            function redirectToLogin() {
+                if (isRedirectingToLogin) return;
+                if (window.location.pathname.includes('/login')) return;
+                isRedirectingToLogin = true;
+                window.location.href = loginUrl;
+            }
+
+            // 1. Wrapper fetch() global dengan batas waktu 15 detik & deteksi 401/419
+            if (typeof window.fetch === 'function') {
+                const originalFetch = window.fetch.bind(window);
+                window.fetch = function(input, init) {
+                    init = init || {};
+                    let controller = null;
+                    let timeoutId = null;
+
+                    if (!init.signal && typeof AbortController !== 'undefined') {
+                        controller = new AbortController();
+                        init.signal = controller.signal;
+                        timeoutId = setTimeout(() => controller.abort(), 15000);
+                    }
+
+                    return originalFetch(input, init)
+                        .then(response => {
+                            if (response.status === 401 || response.status === 419) {
+                                redirectToLogin();
+                            }
+                            return response;
+                        })
+                        .finally(() => {
+                            if (timeoutId) clearTimeout(timeoutId);
+                        });
+                };
+            }
+
+            // 2. Batas waktu jQuery AJAX (15 detik) & deteksi 401/419
+            if (typeof $ !== 'undefined' && $.ajaxSetup) {
+                $.ajaxSetup({ timeout: 15000 });
+                $(document).ajaxError(function(_event, jqxhr) {
+                    if (jqxhr && (jqxhr.status === 401 || jqxhr.status === 419)) {
+                        redirectToLogin();
+                    }
+                });
+            }
+
+            // 3. Cek session ke server saat tab dibuka kembali setelah ditinggal
+            document.addEventListener('visibilitychange', function() {
+                if (document.visibilityState !== 'visible') return;
+                if (window.location.pathname.includes('/login')) return;
+
+                fetch(pingUrl, {
+                    headers: { 'Accept': 'application/json' },
+                    cache: 'no-store'
+                })
+                .then(response => {
+                    if (response.status === 401 || response.status === 419) {
+                        redirectToLogin();
+                        return null;
+                    }
+                    return response.json().catch(() => null);
+                })
+                .then(data => {
+                    if (data && data.csrf) {
+                        const metaCsrf = document.querySelector('meta[name="csrf-token"]');
+                        if (metaCsrf) metaCsrf.setAttribute('content', data.csrf);
+                        document.querySelectorAll('input[name="_token"]').forEach(input => {
+                            input.value = data.csrf;
+                        });
+                    }
+                })
+                .catch(() => {});
+            });
+        })();
 
         // ══════════════════════════════════════════════════════════════════════════
         // GLOBAL SEAMLESS TABLE RELOAD & STATE PRESERVATION (EDIT & HAPUS)

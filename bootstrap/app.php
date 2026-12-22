@@ -20,19 +20,31 @@ return Application::configure(basePath: dirname(__DIR__))
 
         $middleware->web(append: [
             \App\Http\Middleware\PreserveRedirectQuery::class,
+            \App\Http\Middleware\CheckSessionTimeout::class,
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
+        $exceptions->render(function (\Illuminate\Auth\AuthenticationException $e, \Illuminate\Http\Request $request) {
+            if ($request->ajax() || $request->wantsJson() || $request->expectsJson()) {
+                return response()->json([
+                    'message' => 'Sesi berakhir, silakan login kembali',
+                    'redirect' => route('login'),
+                ], 401);
+            }
+
+            return redirect()->route('login')->with('warning', 'Sesi berakhir, silakan login kembali');
+        });
+
         $exceptions->render(function (\Symfony\Component\HttpKernel\Exception\HttpException $e, \Illuminate\Http\Request $request) {
             if ($e->getStatusCode() === 419) {
-                if ($request->ajax() || $request->wantsJson()) {
+                if ($request->ajax() || $request->wantsJson() || $request->expectsJson()) {
                     return response()->json([
-                        'message' => 'Sesi Anda telah berakhir. Silakan login kembali.',
+                        'message' => 'Sesi berakhir, silakan login kembali',
                         'redirect' => route('login'),
                     ], 419);
                 }
 
-                return redirect()->route('login')->with('warning', 'Sesi Anda telah berakhir karena lama tidak aktif. Silakan login kembali.');
+                return redirect()->route('login')->with('warning', 'Sesi berakhir, silakan login kembali');
             }
         });
     })->create();

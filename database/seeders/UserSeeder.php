@@ -145,6 +145,32 @@ class UserSeeder extends Seeder
                 'gudang_id' => $idGudangKejingga,
             ]
         );
+
+        // 8. User Operasional & Central/Cold Kitchen
+        $operasionalUsers = [
+            ['username' => 'barista_gaharu',     'nama' => 'Barista Gaharu',     'password' => 'GhrBarista#2026!',   'role_id' => $idGaharu,      'gudang_id' => $idGudangGaharu],
+            ['username' => 'server_gaharu',      'nama' => 'Server Gaharu',      'password' => 'GhrServer#2026!',    'role_id' => $idGaharu,      'gudang_id' => $idGudangGaharu],
+            ['username' => 'kasir_gaharu',       'nama' => 'Kasir Gaharu',       'password' => 'GhrKasir#2026!',     'role_id' => $idGaharu,      'gudang_id' => $idGudangGaharu],
+            ['username' => 'kitchen_gaharu',     'nama' => 'Kitchen Gaharu',     'password' => 'GhrKitchen#2026!',   'role_id' => $idGaharu,      'gudang_id' => $idGudangGaharu],
+            ['username' => 'central_kitchen',    'nama' => 'Central Kitchen',    'password' => 'CkGaharu#2026!',     'role_id' => $idProduksi,    'gudang_id' => $idGudangUtama],
+            ['username' => 'cold_kitchen',       'nama' => 'Cold Kitchen',       'password' => 'ColdGhr#2026!',      'role_id' => $idColdKitchen, 'gudang_id' => $idGudangUtama],
+            ['username' => 'frontline_kejingga', 'nama' => 'Frontline Kejingga', 'password' => 'KjgFront#2026!',     'role_id' => $idKejingga,    'gudang_id' => $idGudangKejingga],
+            ['username' => 'kasir_kejingga',     'nama' => 'Kasir Kejingga',     'password' => 'KjgKasir#2026!',     'role_id' => $idKejingga,    'gudang_id' => $idGudangKejingga],
+            ['username' => 'kitchen_kejingga',   'nama' => 'Kitchen Kejingga',   'password' => 'KjgKitchen#2026!',   'role_id' => $idKejingga,    'gudang_id' => $idGudangKejingga],
+            ['username' => 'gudang',             'nama' => 'Gudang',             'password' => 'GdgUtama#2026!',     'role_id' => $idGudang,      'gudang_id' => $idGudangUtama],
+        ];
+
+        foreach ($operasionalUsers as $u) {
+            User::updateOrCreate(
+                ['username' => $u['username']],
+                [
+                    'nama'      => $u['nama'],
+                    'password'  => Hash::make($u['password']),
+                    'role_id'   => $u['role_id'],
+                    'gudang_id' => $u['gudang_id'],
+                ]
+            );
+        }
     }
 
 }
