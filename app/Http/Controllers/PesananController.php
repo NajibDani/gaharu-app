@@ -766,6 +766,7 @@ class PesananController extends Controller
         DB::beginTransaction();
         try {
             $customer = Customer::findOrFail($request->customer_id);
+            $custNama = strtolower($customer->nama);
             $target = app(\App\Services\BsjTransferSyncService::class)->resolveTargetForOrder(
                 $customer->nama,
                 null,

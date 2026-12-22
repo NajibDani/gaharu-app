@@ -624,6 +624,22 @@
             if (customerSelect && customerSelect.value) {
                 fetchSuggestions(customerSelect.value);
             }
+
+            const formColdOrder = document.getElementById('form-cold-order');
+            if (formColdOrder) {
+                formColdOrder.addEventListener('submit', function(e) {
+                    if (formColdOrder.dataset.submitting === 'true') {
+                        e.preventDefault();
+                        return false;
+                    }
+                    formColdOrder.dataset.submitting = 'true';
+                    const submitBtns = formColdOrder.querySelectorAll('button[type="submit"]');
+                    submitBtns.forEach(btn => {
+                        btn.disabled = true;
+                        btn.innerHTML = '<span class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></span>Menyimpan...';
+                    });
+                });
+            }
         });
     </script>
     @endpush

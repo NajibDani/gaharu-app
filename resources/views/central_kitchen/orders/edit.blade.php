@@ -618,6 +618,22 @@
                     fetchOutletSuggestions(customerSelect.value);
                 }
             }
+
+            const formCkOrder = document.getElementById('form-ck-order');
+            if (formCkOrder) {
+                formCkOrder.addEventListener('submit', function(e) {
+                    if (formCkOrder.dataset.submitting === 'true') {
+                        e.preventDefault();
+                        return false;
+                    }
+                    formCkOrder.dataset.submitting = 'true';
+                    const submitBtns = formCkOrder.querySelectorAll('button[type="submit"]');
+                    submitBtns.forEach(btn => {
+                        btn.disabled = true;
+                        btn.innerHTML = '<span class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></span>Menyimpan...';
+                    });
+                });
+            }
         });
     </script>
 </x-app-layout>
