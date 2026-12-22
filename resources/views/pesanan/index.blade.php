@@ -1501,25 +1501,6 @@
                             </div>
                         </div>
 
-                        {{-- SUGGESTION RESTOCK BOX DI DALAM MODAL --}}
-                        <div id="modal-cold-suggestion-box" class="card p-3 mb-3 bg-light border-warning" style="display: none; border-left: 4px solid #f59e0b !important; border-radius: 10px;">
-                            <div class="d-flex justify-content-between align-items-center mb-2 flex-wrap gap-2">
-                                <div>
-                                    <strong class="text-dark small d-flex align-items-center">
-                                        <i class="bi bi-lightbulb-fill text-warning fs-6 me-1"></i>
-                                        Saran Restock Cold Kitchen (<span id="modal-cold-suggest-outlet-name"></span>)
-                                    </strong>
-                                    <span class="text-muted" style="font-size: 0.72rem;">Item di bawah batas minimum stock gudang outlet</span>
-                                </div>
-                                <button type="button" class="btn btn-xs btn-warning text-dark fw-bold shadow-sm py-1 px-2" id="modal-cold-btn-apply-all-suggestions" style="font-size: 0.75rem; border-radius: 6px;">
-                                    <i class="bi bi-plus-circle-fill me-1"></i> Gunakan Semua Saran Restock
-                                </button>
-                            </div>
-                            <div id="modal-cold-suggestion-list" class="d-flex flex-wrap gap-2 pt-1">
-                                <!-- Dynamic suggestion pills -->
-                            </div>
-                        </div>
-
                         <div class="d-flex justify-content-between align-items-center mb-2">
                             <h6 class="fw-bold text-dark mb-0 small text-uppercase">Daftar Barang / Item Pesanan Cold Kitchen</h6>
                         </div>
@@ -1646,25 +1627,6 @@
                             <div class="col-12">
                                 <label class="form-label fw-bold small text-secondary">Catatan Permintaan (Opsional)</label>
                                 <textarea name="catatan" id="modal-edit-cold-catatan" class="form-control rounded-3" rows="2" placeholder="Catatan khusus untuk tim produksi (cth: jangan terlalu manis, request batch baru, kirim pagi, dsb)..."></textarea>
-                            </div>
-                        </div>
-
-                        {{-- SUGGESTION RESTOCK BOX DI DALAM MODAL EDIT --}}
-                        <div id="modal-edit-cold-suggestion-box" class="card p-3 mb-3 bg-light border-warning" style="display: none; border-left: 4px solid #f59e0b !important; border-radius: 10px;">
-                            <div class="d-flex justify-content-between align-items-center mb-2 flex-wrap gap-2">
-                                <div>
-                                    <strong class="text-dark small d-flex align-items-center">
-                                        <i class="bi bi-lightbulb-fill text-warning fs-6 me-1"></i>
-                                        Saran Restock Cold Kitchen (<span id="modal-edit-cold-suggest-outlet-name"></span>)
-                                    </strong>
-                                    <span class="text-muted" style="font-size: 0.72rem;">Item di bawah batas minimum stock gudang outlet</span>
-                                </div>
-                                <button type="button" class="btn btn-xs btn-warning text-dark fw-bold shadow-sm py-1 px-2" id="modal-edit-cold-btn-apply-all-suggestions" style="font-size: 0.75rem; border-radius: 6px;">
-                                    <i class="bi bi-plus-circle-fill me-1"></i> Gunakan Semua Saran Restock
-                                </button>
-                            </div>
-                            <div id="modal-edit-cold-suggestion-list" class="d-flex flex-wrap gap-2 pt-1">
-                                <!-- Dynamic suggestion pills -->
                             </div>
                         </div>
 
@@ -2377,9 +2339,10 @@
                     $el.select2('destroy');
                 }
 
+                const $modalParent = $el.closest('.modal');
                 $el.select2({
                     theme: 'bootstrap-5',
-                    dropdownParent: $(document.body),
+                    dropdownParent: $modalParent.length ? $modalParent : $(document.body),
                     dropdownCssClass: 'select2-dropdown-produk-cold',
                     width: '100%',
                     placeholder: placeholderText || '-- Cari / Ketik Kode atau Nama Barang --',
@@ -2441,6 +2404,8 @@
                     });
                 }
 
+                selectEl.value = '';
+                selectEl.selectedIndex = 0;
                 selectEl.disabled = isDisabled;
                 initSelect2Cold(selectEl, placeholderText);
             }
