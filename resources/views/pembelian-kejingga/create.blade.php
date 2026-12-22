@@ -6,8 +6,26 @@
         .table-responsive {
             overflow: visible !important;
         }
+        @media (min-width: 768px) and (max-width: 1399.98px) {
+            .table-responsive {
+                overflow-x: auto !important;
+                -webkit-overflow-scrolling: touch;
+            }
+        }
         .ts-dropdown {
             z-index: 99999 !important;
+            min-width: 300px !important;
+            max-width: 92vw !important;
+            border-radius: 10px !important;
+            box-shadow: 0 10px 25px rgba(0, 0, 0, 0.15) !important;
+        }
+        .ts-dropdown .option {
+            padding: 0.6rem 0.85rem !important;
+            font-size: 0.85rem !important;
+            line-height: 1.35 !important;
+            white-space: normal !important;
+            word-break: break-word !important;
+            border-bottom: 1px solid #f3f0ec;
         }
         .form-card {
             border: 1px solid #e2e8f0;
@@ -107,23 +125,20 @@
                         <h5 class="fw-bold m-0 text-dark">Detail Items Barang &amp; Supplier</h5>
                         <small class="text-muted">Supplier diisi per baris barang (kosongkan jika draft permintaan)</small>
                     </div>
-                    <button type="button" class="btn btn-sm btn-outline-primary fw-semibold" id="btn-add">
-                        <i class="bi bi-plus-circle me-1"></i> Tambah Baris Barang
-                    </button>
                 </div>
 
                 <div class="table-responsive">
                     <table class="table table-bordered align-middle mobile-responsive-table" id="table-items">
                         <thead class="table-light">
                             <tr>
-                                <th>Nama Barang &amp; Stok Gudang</th>
-                                <th width="200">Supplier / Pemasok</th>
-                                <th width="120">Qty Input</th>
-                                <th width="160">Pilihan Satuan</th>
-                                <th width="140">Total Qty (Utama)</th>
-                                <th width="150">Total Harga (Rp)</th>
-                                <th width="140">Harga / Satuan</th>
-                                <th width="60" class="text-center">Aksi</th>
+                                <th style="min-width: 240px;">Nama Barang &amp; Stok Gudang</th>
+                                <th style="min-width: 180px; width: 200px;">Supplier / Pemasok</th>
+                                <th style="min-width: 100px; width: 120px;">Qty Input</th>
+                                <th style="min-width: 140px; width: 160px;">Pilihan Satuan</th>
+                                <th style="min-width: 120px; width: 140px;">Total Qty (Utama)</th>
+                                <th style="min-width: 130px; width: 150px;">Total Harga (Rp)</th>
+                                <th style="min-width: 120px; width: 140px;">Harga / Satuan</th>
+                                <th style="min-width: 70px; width: 60px;" class="text-center">Aksi</th>
                             </tr>
                         </thead>
                         <tbody>
@@ -193,6 +208,11 @@
                             </tr>
                         </tbody>
                     </table>
+                </div>
+                <div class="d-flex justify-content-end mt-2 mb-3">
+                    <button type="button" class="btn btn-sm btn-outline-primary fw-semibold" id="btn-add">
+                        <i class="bi bi-plus-circle me-1"></i> Tambah Baris Barang
+                    </button>
                 </div>
 
                 <div class="row mt-3">
