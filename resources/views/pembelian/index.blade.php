@@ -1008,9 +1008,6 @@
                         <h6 class="fw-bold mb-0 text-dark small">
                             <i class="bi bi-boxes me-1 text-primary"></i> Daftar Barang Pembelian
                         </h6>
-                        <button type="button" class="btn btn-sm btn-outline-primary fw-semibold rounded-3" id="btn-add-item-create">
-                            <i class="bi bi-plus-circle me-1"></i> Tambah Baris Barang
-                        </button>
                     </div>
 
                     <div class="table-responsive border rounded-3 mb-3" style="max-height: 380px; overflow-y: auto;">
@@ -1031,6 +1028,11 @@
                                 {{-- Diisi via JS --}}
                             </tbody>
                         </table>
+                    </div>
+                    <div class="d-flex justify-content-end mb-3">
+                        <button type="button" class="btn btn-sm btn-outline-primary fw-semibold rounded-3" id="btn-add-item-create">
+                            <i class="bi bi-plus-circle me-1"></i> Tambah Baris Barang
+                        </button>
                     </div>
 
                     {{-- 4. BIAYA TAMBAHAN & GRAND TOTAL --}}
@@ -1129,9 +1131,6 @@
 
                     <div class="d-flex justify-content-between align-items-center mb-2 pt-2 border-top">
                         <h6 class="fw-bold mb-0 text-dark small"><i class="bi bi-boxes me-1 text-primary"></i> Daftar Barang Pembelian</h6>
-                        <button type="button" class="btn btn-sm btn-outline-primary" id="btn-add-item-modal">
-                            <i class="bi bi-plus-circle me-1"></i> Tambah Baris Barang
-                        </button>
                     </div>
 
                     <div class="table-responsive border rounded-3 mb-3" style="max-height: 380px; overflow-y: auto;">
@@ -1151,6 +1150,11 @@
                                 {{-- Diisi via JS --}}
                             </tbody>
                         </table>
+                    </div>
+                    <div class="d-flex justify-content-end mb-3">
+                        <button type="button" class="btn btn-sm btn-outline-primary" id="btn-add-item-modal">
+                            <i class="bi bi-plus-circle me-1"></i> Tambah Baris Barang
+                        </button>
                     </div>
 
                     <div class="row justify-content-end">

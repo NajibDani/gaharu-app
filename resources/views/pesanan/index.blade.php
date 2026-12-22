@@ -1522,9 +1522,6 @@
 
                         <div class="d-flex justify-content-between align-items-center mb-2">
                             <h6 class="fw-bold text-dark mb-0 small text-uppercase">Daftar Barang / Item Pesanan Cold Kitchen</h6>
-                            <button type="button" class="btn btn-sm btn-outline-primary rounded-3" id="modal-btn-add-cold-item">
-                                <i class="bi bi-plus-circle me-1"></i> Tambah Baris
-                            </button>
                         </div>
 
                         <div class="table-responsive mb-3">
@@ -1570,6 +1567,11 @@
                                     </tr>
                                 </tbody>
                             </table>
+                        </div>
+                        <div class="d-flex justify-content-end mb-3">
+                            <button type="button" class="btn btn-sm btn-outline-primary rounded-3" id="modal-btn-add-cold-item">
+                                <i class="bi bi-plus-circle me-1"></i> Tambah Baris
+                            </button>
                         </div>
                     </div>
                     <div class="modal-footer bg-light py-3">
@@ -1671,9 +1673,6 @@
                                 <h6 class="fw-bold text-dark mb-0 small text-uppercase">Daftar Barang / Item Pesanan Cold Kitchen</h6>
                                 <small class="text-muted" style="font-size: 0.75rem;">Pilih produk dan masukkan kuantitas dalam satuan Resep, Konversi Box/Pack/Ember, atau Satuan standar</small>
                             </div>
-                            <button type="button" class="btn btn-sm btn-outline-primary rounded-3" id="modal-btn-add-edit-cold-item" style="min-height: 36px;">
-                                <i class="bi bi-plus-circle me-1"></i> Tambah Baris
-                            </button>
                         </div>
 
                         <div class="d-block d-md-none text-muted small mb-2" style="font-size: 0.72rem;">
@@ -1695,6 +1694,11 @@
                                     <!-- Populated dynamically via JS -->
                                 </tbody>
                             </table>
+                        </div>
+                        <div class="d-flex justify-content-end mb-3">
+                            <button type="button" class="btn btn-sm btn-outline-primary rounded-3" id="modal-btn-add-edit-cold-item" style="min-height: 36px;">
+                                <i class="bi bi-plus-circle me-1"></i> Tambah Baris
+                            </button>
                         </div>
                     </div>
                     <div class="modal-footer bg-light py-3 d-flex justify-content-between flex-wrap gap-2">

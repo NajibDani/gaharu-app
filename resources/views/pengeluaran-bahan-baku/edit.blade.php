@@ -186,21 +186,17 @@
 
             <div class="d-flex justify-content-between align-items-center mb-3">
                 <h5 class="fw-bold mb-0">Detail Bahan Baku</h5>
-                <button type="button" onclick="tambahBaris()" class="btn btn-sm"
-                    style="background:#f7f3ee; border:1px solid #d88656; color:#9c4f18; border-radius:10px;">
-                    <i class="bi bi-plus-circle"></i> Tambah Barang
-                </button>
             </div>
 
             <div class="table-responsive">
                 <table class="table align-middle" id="table-detail">
                     <thead style="background:#5a3416; color:white;">
                         <tr>
-                            <th>Barang (Ketik Nama / Kode untuk Mencari)</th>
-                            <th width="160">Qty Input</th>
-                            <th width="170">Satuan Input</th>
-                            <th width="200">Total Qty (Utama)</th>
-                            <th width="80" class="text-center">Aksi</th>
+                            <th style="min-width: 240px;">Barang (Ketik Nama / Kode untuk Mencari)</th>
+                            <th style="min-width: 110px; width: 140px;">Qty Input</th>
+                            <th style="min-width: 130px; width: 160px;">Satuan Input</th>
+                            <th style="min-width: 140px; width: 180px;">Total Qty (Utama)</th>
+                            <th style="min-width: 80px; width: 80px;" class="text-center">Aksi</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -298,6 +294,12 @@
                         @endforelse
                     </tbody>
                 </table>
+            </div>
+            <div class="d-flex justify-content-end mt-2 mb-3">
+                <button type="button" onclick="tambahBaris()" class="btn btn-sm px-3 fw-bold"
+                    style="background:#f7f3ee; border:1px solid #d88656; color:#9c4f18; border-radius:10px;">
+                    <i class="bi bi-plus-circle me-1"></i> Tambah Barang
+                </button>
             </div>
 
             <div class="mt-4">

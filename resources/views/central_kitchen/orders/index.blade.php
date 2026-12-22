@@ -8,7 +8,18 @@
         .ts-dropdown {
             z-index: 999999 !important;
             max-height: 250px !important;
+            min-width: 300px !important;
+            max-width: 90vw !important;
             box-shadow: 0 10px 25px rgba(0, 0, 0, 0.18) !important;
+            border-radius: 10px !important;
+        }
+        .ts-dropdown .option {
+            padding: 0.6rem 0.85rem !important;
+            font-size: 0.85rem !important;
+            line-height: 1.35 !important;
+            white-space: normal !important;
+            word-break: break-word !important;
+            border-bottom: 1px solid #f3f0ec;
         }
         .ts-dropdown .ts-dropdown-content {
             max-height: 230px !important;
@@ -16,6 +27,12 @@
         }
         #modalCreateCkOrder .table-responsive {
             overflow: visible !important;
+        }
+        @media (max-width: 991.98px) {
+            #modalCreateCkOrder .table-responsive {
+                overflow-x: auto !important;
+                -webkit-overflow-scrolling: touch;
+            }
         }
         #modalCreateCkOrder .modal-body {
             overflow-y: visible !important;
@@ -1037,20 +1054,17 @@
 
                         <div class="d-flex justify-content-between align-items-center mb-2">
                             <h6 class="fw-bold text-dark mb-0 small text-uppercase">Daftar Barang / Item Pesanan</h6>
-                            <button type="button" class="btn btn-sm btn-outline-primary rounded-3" id="modal-btn-add-item">
-                                <i class="bi bi-plus-circle me-1"></i> Tambah Baris
-                            </button>
                         </div>
 
                         <div class="table-responsive mb-3">
                             <table class="table table-bordered align-middle text-center mb-0" id="modal-table-items">
                                 <thead class="bg-light font-weight-bold">
                                     <tr>
-                                        <th class="text-start" style="width: 32%;">Nama Bahan</th>
-                                        <th style="width: 15%;">Qty</th>
-                                        <th style="width: 20%;">Satuan</th>
-                                        <th style="width: 28%;">Total Qty (Konversi)</th>
-                                        <th style="width: 5%;">Aksi</th>
+                                        <th class="text-start" style="min-width: 220px; width: 32%;">Nama Bahan</th>
+                                        <th style="min-width: 80px; width: 15%;">Qty</th>
+                                        <th style="min-width: 135px; width: 20%;">Satuan</th>
+                                        <th style="min-width: 140px; width: 28%;">Total Qty (Konversi)</th>
+                                        <th style="min-width: 55px; width: 5%;">Aksi</th>
                                     </tr>
                                 </thead>
                                 <tbody id="modal-item-rows">
@@ -1103,6 +1117,11 @@
                                     </tr>
                                 </tbody>
                             </table>
+                        </div>
+                        <div class="d-flex justify-content-end mb-3">
+                            <button type="button" class="btn btn-sm btn-outline-primary rounded-3" id="modal-btn-add-item">
+                                <i class="bi bi-plus-circle me-1"></i> Tambah Baris
+                            </button>
                         </div>
                     </div>
                     <div class="modal-footer bg-light py-3">

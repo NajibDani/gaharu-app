@@ -24,11 +24,16 @@
         border: 1px solid #e5d3c0;
         box-shadow: 0 10px 30px rgba(0,0,0,0.15) !important;
         z-index: 999999 !important;
+        min-width: 300px !important;
+        max-width: 92vw !important;
     }
     .ts-dropdown .option {
         padding: 0.65rem 0.9rem;
-        font-size: 0.9rem;
+        font-size: 0.875rem;
+        line-height: 1.35;
         border-bottom: 1px solid #f8f6f3;
+        white-space: normal;
+        word-break: break-word;
     }
     .ts-dropdown .option.active,
     .ts-dropdown .option:hover {
@@ -46,6 +51,12 @@
     }
     .table-container-visible {
         overflow: visible !important;
+    }
+    @media (max-width: 991.98px) {
+        .table-container-visible {
+            overflow-x: auto !important;
+            -webkit-overflow-scrolling: touch;
+        }
     }
 
     /* ===== Form Card & Header ===== */
@@ -233,22 +244,17 @@
             <div class="card-body p-0">
                 <div class="d-flex justify-content-between align-items-center px-4 py-3 bg-white border-bottom rounded-top-4">
                     <h5 class="fw-bold mb-0 text-dark">Detail Bahan Baku</h5>
-                    <button type="button" onclick="tambahBaris()" class="btn btn-sm px-3 fw-bold"
-                        style="background:#f7f3ee; border:1px solid #d88656; color:#9c4f18; border-radius:8px;"
-                        {{ $barang->count() == 0 ? 'disabled' : '' }}>
-                        <i class="bi bi-plus-circle me-1"></i> Tambah Barang
-                    </button>
                 </div>
 
                 <div class="table-container-visible">
                     <table class="table align-middle mb-0" id="table-detail">
                         <thead>
                             <tr>
-                                <th>Barang (Ketik Nama / Kode untuk Mencari)</th>
-                                <th width="160">Qty Input</th>
-                                <th width="170">Satuan Input</th>
-                                <th width="200">Total Qty (Utama)</th>
-                                <th width="80" class="text-center">Aksi</th>
+                                <th style="min-width: 240px;">Barang (Ketik Nama / Kode untuk Mencari)</th>
+                                <th style="min-width: 110px; width: 140px;">Qty Input</th>
+                                <th style="min-width: 130px; width: 160px;">Satuan Input</th>
+                                <th style="min-width: 140px; width: 180px;">Total Qty (Utama)</th>
+                                <th style="min-width: 80px; width: 80px;" class="text-center">Aksi</th>
                             </tr>
                         </thead>
                         <tbody>
@@ -295,6 +301,13 @@
                             </tr>
                         </tbody>
                     </table>
+                </div>
+                <div class="px-4 py-3 bg-light border-top rounded-bottom-4 d-flex justify-content-end">
+                    <button type="button" onclick="tambahBaris()" class="btn btn-sm px-3 fw-bold"
+                        style="background:#f7f3ee; border:1px solid #d88656; color:#9c4f18; border-radius:8px;"
+                        {{ $barang->count() == 0 ? 'disabled' : '' }}>
+                        <i class="bi bi-plus-circle me-1"></i> Tambah Barang
+                    </button>
                 </div>
             </div>
         </div>
