@@ -1528,11 +1528,11 @@
                             <table class="table table-bordered align-middle text-center mb-0" id="modal-table-cold-items">
                                 <thead class="bg-light font-weight-bold">
                                     <tr>
-                                        <th class="text-start" style="width: 44%;">Nama Bahan / Barang</th>
-                                        <th style="width: 13%;">Qty</th>
-                                        <th style="width: 17%;">Satuan / Mode</th>
-                                        <th style="width: 21%;">Total Qty (Konversi)</th>
-                                        <th style="width: 5%;">Aksi</th>
+                                        <th class="text-start" style="min-width: 220px; width: 44%;">Nama Bahan / Barang</th>
+                                        <th style="min-width: 80px; width: 13%;">Qty</th>
+                                        <th style="min-width: 135px; width: 17%;">Satuan / Mode</th>
+                                        <th style="min-width: 140px; width: 21%;">Total Qty (Konversi)</th>
+                                        <th style="min-width: 55px; width: 5%;">Aksi</th>
                                     </tr>
                                 </thead>
                                 <tbody id="modal-cold-item-rows">
