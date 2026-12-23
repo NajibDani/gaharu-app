@@ -476,7 +476,10 @@ class PesananController extends Controller
                     if ($customB2b !== null && $customB2b > 0) {
                         $hargaVal = $customB2b;
                     } else {
-                        $hargaVal = $fifoService->getHargaTerakhirBahan($produkId, 4); // Gudang Cold Kitchen
+                        $hargaVal = \App\Models\HargaBarangB2b::getRealtimeHpp($produkId);
+                        if ($hargaVal <= 0) {
+                            $hargaVal = $fifoService->getHargaTerakhirBahan($produkId, 4); // Gudang Cold Kitchen
+                        }
                         if ($hargaVal <= 0) {
                             $hargaVal = $fifoService->getHargaTerakhirBahan($produkId, 1); // Fallback Gudang Utama
                         }
@@ -807,6 +810,8 @@ class PesananController extends Controller
                     $customB2b = $request->customer_id ? \App\Models\HargaBarangB2b::getHargaB2bKhusus($request->customer_id, $produkId) : null;
                     if ($customB2b !== null && $customB2b > 0) {
                         $hargaVal = $customB2b;
+                    } else {
+                        $hargaVal = \App\Models\HargaBarangB2b::getRealtimeHpp($produkId);
                     }
                 }
                 $subtotalVal = isset($request->subtotal[$key]) && floatval($request->subtotal[$key]) > 0
