@@ -2716,17 +2716,10 @@
 
             // Tombol Tambah Baris manual
             if (btnAddCold) {
-                btnAddCold.addEventListener('click', function() {
-                    const custId = customerSelectCold ? customerSelectCold.value : '';
-                    if (!custId) {
-                        alert('Silakan pilih Outlet / Konsumen Pemesan terlebih dahulu.');
-                        if (typeof $ !== 'undefined' && $(customerSelectCold).data('select2')) {
-                            $(customerSelectCold).select2('open');
-                        }
-                        return;
-                    }
+                btnAddCold.onclick = function(e) {
+                    if (e) e.preventDefault();
                     addColdItemRow();
-                });
+                };
             }
 
             // Init Select2 di modal customer dan produk saat modal dibuka
