@@ -573,7 +573,7 @@
 
                                                 @if(!$isWoApproved)
                                                     <li>
-                                                        <a class="dropdown-item text-dark" href="{{ route('pesanan.edit', $item->id) }}{{ request()->getQueryString() ? '?' . request()->getQueryString() : '' }}">
+                                                        <a class="dropdown-item text-dark" href="javascript:void(0)" onclick="openEditColdModal({{ $item->id }});">
                                                             <i class="bi bi-pencil-square text-warning"></i> Edit Pesanan
                                                         </a>
                                                     </li>
@@ -813,9 +813,9 @@
                                                             <i class="bi bi-file-earmark-pdf me-1"></i> Cetak PDF
                                                         </a>
                                                         @if(!$isWoApproved)
-                                                            <a href="{{ route('pesanan.edit', $item->id) }}{{ request()->getQueryString() ? '?' . request()->getQueryString() : '' }}" class="btn btn-warning btn-sm px-3 fw-bold text-dark">
+                                                            <button type="button" class="btn btn-warning btn-sm px-3 fw-bold text-dark" data-bs-dismiss="modal" onclick="setTimeout(() => openEditColdModal({{ $item->id }}), 150);">
                                                                 <i class="bi bi-pencil-square me-1"></i> Edit Pesanan
-                                                            </a>
+                                                            </button>
                                                         @endif
                                                     </div>
                                                     <div class="d-flex gap-2">
@@ -1128,9 +1128,9 @@
 
                                 {{-- Tombol Edit Permintaan --}}
                                 @if(!$isWoApprovedMobile)
-                                    <a href="{{ route('pesanan.edit', $item->id) }}{{ request()->getQueryString() ? '?' . request()->getQueryString() : '' }}" class="btn btn-warning btn-sm flex-fill fw-bold text-dark d-inline-flex align-items-center justify-content-center" style="height: 38px; border-radius: 8px; font-size: 0.8rem;">
+                                    <button type="button" onclick="openEditColdModal({{ $item->id }});" class="btn btn-warning btn-sm flex-fill fw-bold text-dark d-inline-flex align-items-center justify-content-center" style="height: 38px; border-radius: 8px; font-size: 0.8rem;">
                                         <i class="bi bi-pencil-square me-1"></i> Edit
-                                    </a>
+                                    </button>
                                 @endif
 
                                 {{-- Dropdown More Options --}}
