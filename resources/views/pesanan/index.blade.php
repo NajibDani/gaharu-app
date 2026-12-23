@@ -2339,14 +2339,14 @@
                     $el.select2('destroy');
                 }
 
-                const $modalParent = $el.closest('.modal');
                 $el.select2({
                     theme: 'bootstrap-5',
-                    dropdownParent: $modalParent.length ? $modalParent : $(document.body),
+                    dropdownParent: $(document.body),
                     dropdownCssClass: 'select2-dropdown-produk-cold',
                     width: '100%',
                     placeholder: placeholderText || '-- Cari / Ketik Kode atau Nama Barang --',
                     allowClear: true,
+                    selectOnClose: false,
                     templateResult: formatColdProductOption,
                     templateSelection: formatColdProductSelection
                 }).off('change.cold').on('change.cold', function() {
@@ -2881,13 +2881,6 @@
 
             if (btnApplyAllCold) {
                 btnApplyAllCold.addEventListener('click', applyAllColdSuggestions);
-            }
-
-            if (btnAddCold) {
-                btnAddCold.onclick = function(e) {
-                    if (e) e.preventDefault();
-                    addColdItemRow();
-                };
             }
 
             // Handler tombol quick suggestion di banner atas
