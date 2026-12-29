@@ -1591,7 +1591,34 @@ class StockOpnameController extends Controller
             ->first();
 
         foreach ($opname->details as $detail) {
-            $selisih = (float) $detail->selisih;
+            $masuk = (float) \App\Models\TransaksiStok::where('barang_id', $detail->barang_id)
+                ->where('tipe', 'masuk')
+                ->where('gudang_tujuan_id', $opname->gudang_id)
+                ->when($opname->divisi_id, fn($q) => $q->where('divisi_tujuan_id', $opname->divisi_id))
+                ->where('tanggal', '<=', $tanggalTx)
+                ->sum('qty');
+
+            $keluar = (float) \App\Models\TransaksiStok::where('barang_id', $detail->barang_id)
+                ->where('tipe', 'keluar')
+                ->where('gudang_asal_id', $opname->gudang_id)
+                ->when($opname->divisi_id, fn($q) => $q->where('divisi_asal_id', $opname->divisi_id))
+                ->where('tanggal', '<=', $tanggalTx)
+                ->sum('qty');
+
+            $stokSistemAktual = round($masuk - $keluar, 4);
+            $stokFisik = (float) $detail->stok_fisik;
+            $selisih = round($stokFisik - $stokSistemAktual, 4);
+
+            if (abs($selisih) <= 0.0001) {
+                $selisih = 0;
+            }
+
+            if ((float) $detail->stok_sistem !== $stokSistemAktual || (float) $detail->selisih !== $selisih) {
+                $detail->update([
+                    'stok_sistem' => $stokSistemAktual,
+                    'selisih'     => $selisih,
+                ]);
+            }
 
             if ($selisih < 0) {
                 $qtyKurang  = abs($selisih);
