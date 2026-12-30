@@ -213,6 +213,62 @@ class StokGudang extends Model
             }
         }
 
+        // Anchor ke Stock Opname (approved) terakhir pada/sebelum $date jika ada
+        $soDateCutoff = date('Y-m-d', strtotime($cutoff));
+        $soQuery = \Illuminate\Support\Facades\DB::table('stock_opname_detail as sod')
+            ->join('stock_opname as so', 'so.id', '=', 'sod.stock_opname_id')
+            ->whereIn('sod.barang_id', $barangIds)
+            ->where('so.status', 'approved')
+            ->whereDate('so.tanggal', '<=', $soDateCutoff);
+
+        if ($gudangId && $divisiId) {
+            $soQuery->where('so.gudang_id', $gudangId)->where('so.divisi_id', $divisiId);
+        } elseif ($gudangId) {
+            $soQuery->where('so.gudang_id', $gudangId);
+        } elseif ($divisiId) {
+            $soQuery->where('so.divisi_id', $divisiId);
+        }
+
+        $soRows = $soQuery->select('sod.barang_id', 'sod.stok_fisik', 'so.tanggal', 'so.id as so_id')
+            ->orderBy('so.tanggal', 'desc')
+            ->orderBy('so.id', 'desc')
+            ->get()
+            ->unique('barang_id');
+
+        if ($soRows->isNotEmpty()) {
+            foreach ($soRows as $soRow) {
+                $bId = $soRow->barang_id;
+                $soAfterStart = date('Y-m-d', strtotime($soRow->tanggal)) . ' 23:59:59';
+
+                $qAfterIn = \Illuminate\Support\Facades\DB::table('transaksi_stok')
+                    ->where('barang_id', $bId)
+                    ->where('tipe', 'masuk')
+                    ->where('tanggal', '>', $soAfterStart)
+                    ->where('tanggal', '<=', $cutoff);
+
+                $qAfterOut = \Illuminate\Support\Facades\DB::table('transaksi_stok')
+                    ->where('barang_id', $bId)
+                    ->where('tipe', 'keluar')
+                    ->where('tanggal', '>', $soAfterStart)
+                    ->where('tanggal', '<=', $cutoff);
+
+                if ($gudangId && $divisiId) {
+                    $qAfterIn->where('gudang_tujuan_id', $gudangId)->where('divisi_tujuan_id', $divisiId);
+                    $qAfterOut->where('gudang_asal_id', $gudangId)->where('divisi_asal_id', $divisiId);
+                } elseif ($gudangId) {
+                    $qAfterIn->where('gudang_tujuan_id', $gudangId);
+                    $qAfterOut->where('gudang_asal_id', $gudangId);
+                } elseif ($divisiId) {
+                    $qAfterIn->where('divisi_tujuan_id', $divisiId);
+                    $qAfterOut->where('divisi_asal_id', $divisiId);
+                }
+
+                $afterIn = (float) $qAfterIn->sum('qty');
+                $afterOut = (float) $qAfterOut->sum('qty');
+                $result[$bId] = (float) $soRow->stok_fisik + $afterIn - $afterOut;
+            }
+        }
+
         return $result;
     }
 

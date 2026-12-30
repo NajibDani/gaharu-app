@@ -660,28 +660,53 @@ class StokGudangController extends Controller
                 $prevRunningQty = $runningQty;
                 $prevRunningNilai = $runningNilai;
 
-                if ($isMasuk) {
-                    $runningQty += $qty;
-                    if ($prevRunningQty < 0) {
-                        if ($runningQty > 0) {
-                            $unitPrice = $qty > 0 ? ($totalHarga / $qty) : 0;
-                            $runningNilai = $runningQty * $unitPrice;
+                $anchoredBySo = false;
+                if ($isStockOpname && $row->source_id) {
+                    $soDetail = \Illuminate\Support\Facades\DB::table('stock_opname_detail as sod')
+                        ->join('stock_opname as so', 'so.id', '=', 'sod.stock_opname_id')
+                        ->where('so.id', $row->source_id)
+                        ->where('so.status', 'approved')
+                        ->where('sod.barang_id', $barangId)
+                        ->select('sod.stok_fisik')
+                        ->first();
+
+                    if ($soDetail !== null) {
+                        $anchoredBySo = true;
+                        $stokFisik = (float) $soDetail->stok_fisik;
+                        $delta = $stokFisik - $prevRunningQty;
+                        $isMasuk = ($delta >= 0);
+                        $qty = abs($delta);
+                        $runningQty = $stokFisik;
+
+                        if ($runningQty <= 0) {
+                            $runningNilai = 0;
+                        } elseif ($prevRunningQty > 0) {
+                            $runningNilai = round($prevRunningNilai * ($runningQty / $prevRunningQty), 2);
                         } else {
                             $runningNilai = 0;
                         }
-                    } else {
-                        $runningNilai += $totalHarga;
+                        $totalHarga = abs($runningNilai - $prevRunningNilai);
                     }
-                } else {
-                    $runningQty -= $qty;
+                }
 
-                    if ($runningQty <= 0) {
-                        $runningNilai = 0;
+                if (!$anchoredBySo) {
+                    if ($isMasuk) {
+                        $runningQty += $qty;
+                        if ($prevRunningQty < 0) {
+                            if ($runningQty > 0) {
+                                $unitPrice = $qty > 0 ? ($totalHarga / $qty) : 0;
+                                $runningNilai = $runningQty * $unitPrice;
+                            } else {
+                                $runningNilai = 0;
+                            }
+                        } else {
+                            $runningNilai += $totalHarga;
+                        }
                     } else {
-                        if ($isStockOpname && $prevRunningQty > 0) {
-                            $deductedNilai = min($prevRunningNilai, $prevRunningNilai * ($qty / $prevRunningQty));
-                            $totalHarga = $deductedNilai;
-                            $runningNilai = max(0, $prevRunningNilai - $deductedNilai);
+                        $runningQty -= $qty;
+
+                        if ($runningQty <= 0) {
+                            $runningNilai = 0;
                         } else {
                             // Hitung unit price sebelum keluar
                             $currentAvgPrice = $prevRunningQty > 0 ? ($prevRunningNilai / $prevRunningQty) : 0;
