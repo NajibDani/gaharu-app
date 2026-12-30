@@ -132,21 +132,9 @@ class KeterlambatanController extends Controller
             // Hanya akumulasikan jika periode BELUM terbayar
             if (!$isPaid) {
                 if (!isset($akumulasiPerKaryawanPeriode[$kId][$pKey])) {
-                    if ($karyawan && $periode) {
-                        $pilihanPeriode = ($pKey === 'P2') ? 2 : 1;
-                        $dateRange = Penggajian::getDateRangeForPayroll($karyawan, $periode, $pilihanPeriode);
-                        $rangeEnd = min($dateRange['end'], $carbonPeriodeEnd);
-
-                        $akumulasiPerKaryawanPeriode[$kId][$pKey] = (float) Keterlambatan::where('karyawan_id', $kId)
-                            ->whereBetween('tanggal', [$dateRange['start'], $rangeEnd])
-                            ->sum('potongan');
-                    } else {
-                        $akumulasiPerKaryawanPeriode[$kId][$pKey] = 0;
-                        $akumulasiPerKaryawanPeriode[$kId][$pKey] += $item->potongan;
-                    }
-                } elseif (!$karyawan || !$periode) {
-                    $akumulasiPerKaryawanPeriode[$kId][$pKey] += $item->potongan;
+                    $akumulasiPerKaryawanPeriode[$kId][$pKey] = 0;
                 }
+                $akumulasiPerKaryawanPeriode[$kId][$pKey] += $item->potongan;
 
                 $totalPotonganBulanIni += $item->potongan;
             } else {

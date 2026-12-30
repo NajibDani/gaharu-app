@@ -371,7 +371,7 @@ class Penggajian extends Model
             $startDate = $p1M;
         }
         // Kasus 2: P1 memiliki tanggal selesai spesifik di bulan ini dan tanggal mulai di bulan sebelumnya (lintas bulan training)
-        elseif ($p1M && $p1S && $p1M < $monthStart && $p1S >= $monthStart && $p1S <= $monthEnd) {
+        elseif (!$hasPriorPaidPayroll && $p1M && $p1S && $p1M < $monthStart && $p1S >= $monthStart && $p1S <= $monthEnd) {
             $startDate = $p1M;
         }
         // Kasus 3: Karyawan reguler yang masuk di pertengahan bulan ini
