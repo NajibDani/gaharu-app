@@ -37,8 +37,8 @@ class StokGudang extends Model
      */
     public static function getStokBukuPembantu($barangId, $gudangId = null, $divisiId = null, $date = null): float
     {
-        $date = $date ?: date('Y-m-d');
-        $cutoff = $date . ' 23:59:59';
+        $res = self::getBulkStokBukuPembantu([(int) $barangId], $gudangId, $divisiId, $date);
+        return (float) ($res[(int) $barangId] ?? 0);
 
         // 1. Cari tanggal cut-off persediaan awal gudang/divisi disetujui terbaru pada atau sebelum cutoff
         $paCutoffQuery = \Illuminate\Support\Facades\DB::table('persediaan_awal')
