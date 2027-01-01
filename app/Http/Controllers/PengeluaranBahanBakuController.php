@@ -2182,10 +2182,7 @@ class PengeluaranBahanBakuController extends Controller
                             StokGudang::reconcileStockSummary($detail->barang_id, $gudangAsalId);
                         }
 
-                        $stokTersedia = (float) (StokGudang::where('barang_id', $detail->barang_id)
-                            ->where('gudang_id', $gudangAsalId)
-                            ->whereNull('divisi_id')
-                            ->sum('jumlah') ?? 0);
+                        $stokTersedia = StokGudang::getStokBukuPembantu($detail->barang_id, $gudangAsalId);
 
                         if ($stokTersedia < $detail->qty) {
                             $barang = MasterBarang::find($detail->barang_id);
