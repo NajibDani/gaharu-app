@@ -788,12 +788,15 @@
 
         const gudangText = (gudangSelect.options[gudangSelect.selectedIndex]?.text || '').toLowerCase();
         let outletFilter = null;
-        if (gudangText.includes('gaharu')) {
+        let departemenFilter = null;
+        if (gudangText.includes('central kitchen')) {
+            departemenFilter = 'central kitchen';
+        } else if (gudangText.includes('cold kitchen')) {
+            departemenFilter = 'cold kitchen';
+        } else if (gudangText.includes('gaharu')) {
             outletFilter = 'gaharu';
         } else if (gudangText.includes('kejingga')) {
             outletFilter = 'kejingga';
-        } else if (gudangText.includes('central kitchen')) {
-            outletFilter = 'central kitchen';
         }
 
         const selectedDivisiId = divisiSelect ? divisiSelect.value : '';
@@ -803,9 +806,14 @@
         }
 
         const matchingKaryawans = KARYAWANS.filter(k => {
-            const kOutlet = (k.outlet || '').toLowerCase().replace(/_/g, ' ').trim();
-            if (outletFilter && kOutlet !== outletFilter) {
+            if (outletFilter && (k.outlet || '').toLowerCase() !== outletFilter) {
                 return false;
+            }
+            if (departemenFilter) {
+                const dept = (k.departemen || '').toLowerCase().replace(/_/g, ' ').trim();
+                if (!dept.includes(departemenFilter)) {
+                    return false;
+                }
             }
             if (divisiText) {
                 const dept = (k.departemen || '').toLowerCase();
