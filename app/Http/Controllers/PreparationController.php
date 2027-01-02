@@ -148,11 +148,14 @@ class PreparationController extends Controller
      */
     public function store(Request $request)
     {
+        $gudang = \App\Models\MasterGudang::find($request->gudang_id);
+        $isSmokeHouse = $gudang && stripos($gudang->nama ?? '', 'smoke house') !== false;
+
         $request->validate([
             'tanggal'   => 'required|date',
             'gudang_id'   => 'required|exists:master_gudang,id',
             'divisi_id'   => 'nullable|exists:gudang_divisi,id',
-            'karyawan_id' => 'required|exists:karyawan,id',
+            'karyawan_id' => ($isSmokeHouse ? 'nullable' : 'required') . '|exists:karyawan,id',
             'inputs'      => 'required|array|min:1',
             'outputs'   => 'required|array|min:1',
         ]);
@@ -313,11 +316,14 @@ class PreparationController extends Controller
                 ->with('error', 'Dokumen preparation dengan status "' . $prep->status . '" hanya dapat diedit oleh Super Admin.');
         }
 
+        $gudang = \App\Models\MasterGudang::find($request->gudang_id);
+        $isSmokeHouse = $gudang && stripos($gudang->nama ?? '', 'smoke house') !== false;
+
         $request->validate([
             'tanggal'   => 'required|date',
             'gudang_id'   => 'required|exists:master_gudang,id',
             'divisi_id'   => 'nullable|exists:gudang_divisi,id',
-            'karyawan_id' => 'required|exists:karyawan,id',
+            'karyawan_id' => ($isSmokeHouse ? 'nullable' : 'required') . '|exists:karyawan,id',
             'inputs'      => 'required|array|min:1',
             'outputs'   => 'required|array|min:1',
         ]);

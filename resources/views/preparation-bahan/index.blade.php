@@ -787,6 +787,14 @@
         }
 
         const gudangText = (gudangSelect.options[gudangSelect.selectedIndex]?.text || '').toLowerCase();
+        if (gudangText.includes('smoke house')) {
+            karyawanSelect.required = false;
+            karyawanSelect.innerHTML = '<option value="">-- Tidak Perlu --</option>';
+            karyawanSelect.disabled = true;
+            return;
+        }
+        karyawanSelect.required = true;
+
         let outletFilter = null;
         let departemenFilter = null;
         if (gudangText.includes('central kitchen')) {

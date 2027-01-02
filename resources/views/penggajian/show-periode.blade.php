@@ -717,7 +717,7 @@
                                 <th class="px-2 py-2 text-center whitespace-nowrap min-w-[120px] border-b border-slate-200" title="Harian: Hadir x Tarif | Bulanan: Nominal">Tgl Merah</th>
                                 <th class="px-2 py-2 text-center whitespace-nowrap min-w-[110px] border-b border-slate-200" title="5.000 / Service">Birthday</th>
                                 <th class="px-2 py-2 text-center whitespace-nowrap min-w-[125px] border-b border-slate-200">Deposit Balik</th>
-                                <th class="px-2 py-2 text-center whitespace-nowrap min-w-[120px] border-b border-slate-200">Bonus Lain</th>
+                                <th class="px-2 py-2 text-center whitespace-nowrap min-w-[180px] border-b border-slate-200">Bonus Lain</th>
                                 <th class="px-3 py-2 text-center whitespace-nowrap min-w-[130px] border-b border-slate-200 font-extrabold cat-divider-bonus">Total Bonus</th>
 
                                 {{-- Under POTONGAN --}}
@@ -728,7 +728,7 @@
                                 <th class="px-2 py-2 text-center whitespace-nowrap min-w-[120px] border-b border-slate-200">Inventaris</th>
                                 <th class="px-2 py-2 text-center whitespace-nowrap min-w-[120px] border-b border-slate-200">Kasbon</th>
                                 <th class="px-2 py-2 text-center whitespace-nowrap min-w-[120px] border-b border-slate-200">Pot. Deposit</th>
-                                <th class="px-2 py-2 text-center whitespace-nowrap min-w-[130px] border-b border-slate-200">Potongan Lain</th>
+                                <th class="px-2 py-2 text-center whitespace-nowrap min-w-[180px] border-b border-slate-200">Potongan Lain</th>
                                 <th class="px-3 py-2 text-center whitespace-nowrap min-w-[130px] border-b border-slate-200 font-extrabold cat-divider-potongan">Total Potongan</th>
 
                                 {{-- Under GAJI BERSIH & AKSI --}}
@@ -1628,9 +1628,9 @@
                                 </td>
 
                                 {{-- 11. BONUS LAIN (BONUS - KUNING MUDA - ACCOUNTING STYLE) --}}
-                                <td class="col-cat-bonus hr-input-cell px-2 py-2 border-b border-amber-100">
+                                <td class="col-cat-bonus hr-input-cell px-2 py-2 border-b border-amber-100 min-w-[180px]">
                                     @if($hasMultiplePeriods)
-                                        <div class="inline-flex flex-col gap-1.5 justify-center whitespace-nowrap w-full">
+                                        <div class="inline-flex flex-col gap-1.5 justify-center whitespace-nowrap w-full min-w-0">
                                             @foreach($itemBreakdowns as $ib)
                                                 <div class="{{ !$loop->first ? 'pt-1 border-t border-slate-100' : '' }}">
                                                     <div class="accounting-input-wrap">
@@ -1644,11 +1644,11 @@
                                                                oninput="onPayrollUnifiedRowInput(this)">
                                                     </div>
                                                     <input type="text"
-                                                           class="batch-catatan-bonus-dll batch-sub-cat-bonus-dll input-cat-bonus-dll-p-{{ $ib['periode'] }} w-full text-left bg-slate-50/70 hover:bg-white focus:bg-white border border-slate-200 focus:border-amber-400 rounded px-1 py-[1px] text-[7.5px] font-medium text-slate-700 focus:outline-none focus:ring-1 focus:ring-amber-300/40 mt-0.5 placeholder:text-slate-400 placeholder:text-[7px] placeholder:italic transition-all"
+                                                           class="batch-catatan-bonus-dll batch-sub-cat-bonus-dll input-cat-bonus-dll-p-{{ $ib['periode'] }} w-full min-w-0 text-left bg-slate-50/70 hover:bg-white focus:bg-white border border-slate-200 focus:border-amber-400 rounded-md px-2 py-1 text-[11px] leading-tight font-medium text-slate-700 focus:outline-none focus:ring-1 focus:ring-amber-300/40 mt-1 placeholder:text-slate-400 placeholder:text-[10.5px] placeholder:italic transition-all"
                                                            data-item-id="{{ $ib['id'] }}"
                                                            data-periode="{{ $ib['periode'] }}"
                                                            value="{{ $ib['catatan_bonus_dll'] ?? '' }}"
-                                                           placeholder="Ket..."
+                                                           placeholder="Keterangan bonus..."
                                                            title="Keterangan bonus lain-lain P{{ $ib['periode'] }}">
                                                 </div>
                                             @endforeach
@@ -1663,9 +1663,9 @@
                                                    oninput="onPayrollUnifiedRowInput(this)">
                                         </div>
                                         <input type="text"
-                                               class="batch-catatan-bonus-dll w-full text-left bg-slate-50/70 hover:bg-white focus:bg-white border border-slate-200 focus:border-amber-400 rounded px-1.5 py-[1px] text-[7.5px] font-medium text-slate-700 focus:outline-none focus:ring-1 focus:ring-amber-300/40 mt-1 placeholder:text-slate-400 placeholder:text-[7px] placeholder:italic transition-all"
+                                               class="batch-catatan-bonus-dll w-full min-w-0 text-left bg-slate-50/70 hover:bg-white focus:bg-white border border-slate-200 focus:border-amber-400 rounded-md px-2 py-1 text-[11px] leading-tight font-medium text-slate-700 focus:outline-none focus:ring-1 focus:ring-amber-300/40 mt-1 placeholder:text-slate-400 placeholder:text-[10.5px] placeholder:italic transition-all"
                                                value="{{ $payroll->catatan_bonus_dll ?? '' }}"
-                                               placeholder="Ket..."
+                                               placeholder="Keterangan bonus..."
                                                title="Keterangan bonus lain-lain">
                                     @endif
                                 </td>
@@ -1811,9 +1811,9 @@
                                 </td>
 
                                 {{-- 17. POTONGAN LAIN & KETERANGAN (POTONGAN - MERAH MUDA - ACCOUNTING STYLE) --}}
-                                <td class="col-cat-potongan hr-input-cell px-2 py-2 border-b border-rose-100">
+                                <td class="col-cat-potongan hr-input-cell px-2 py-2 border-b border-rose-100 min-w-[180px]">
                                     @if($hasMultiplePeriods)
-                                        <div class="inline-flex flex-col gap-1.5 justify-center whitespace-nowrap w-full">
+                                        <div class="inline-flex flex-col gap-1.5 justify-center whitespace-nowrap w-full min-w-0">
                                             @foreach($itemBreakdowns as $ib)
                                                 <div class="{{ !$loop->first ? 'pt-1 border-t border-slate-100' : '' }}">
                                                     <div class="accounting-input-wrap">
@@ -1827,11 +1827,11 @@
                                                                oninput="onPayrollUnifiedRowInput(this)">
                                                     </div>
                                                     <input type="text"
-                                                           class="batch-catatan-potongan-dll batch-sub-cat-pot-dll input-cat-pot-dll-p-{{ $ib['periode'] }} w-full text-left bg-slate-50/70 hover:bg-white focus:bg-white border border-slate-200 focus:border-rose-400 rounded px-1 py-[1px] text-[7.5px] font-medium text-slate-700 focus:outline-none focus:ring-1 focus:ring-rose-300/40 mt-0.5 placeholder:text-slate-400 placeholder:text-[7px] placeholder:italic transition-all"
+                                                           class="batch-catatan-potongan-dll batch-sub-cat-pot-dll input-cat-pot-dll-p-{{ $ib['periode'] }} w-full min-w-0 text-left bg-slate-50/70 hover:bg-white focus:bg-white border border-slate-200 focus:border-rose-400 rounded-md px-2 py-1 text-[11px] leading-tight font-medium text-slate-700 focus:outline-none focus:ring-1 focus:ring-rose-300/40 mt-1 placeholder:text-slate-400 placeholder:text-[10.5px] placeholder:italic transition-all"
                                                            data-item-id="{{ $ib['id'] }}"
                                                            data-periode="{{ $ib['periode'] }}"
                                                            value="{{ $ib['catatan_potongan_dll'] ?? '' }}"
-                                                           placeholder="Ket..."
+                                                           placeholder="Keterangan potongan..."
                                                            title="Keterangan / rincian potongan lain-lain P{{ $ib['periode'] }}">
                                                 </div>
                                             @endforeach
@@ -1846,9 +1846,9 @@
                                                    oninput="onPayrollUnifiedRowInput(this)">
                                         </div>
                                         <input type="text"
-                                               class="batch-catatan-potongan-dll w-full text-left bg-slate-50/70 hover:bg-white focus:bg-white border border-slate-200 focus:border-rose-400 rounded px-1.5 py-[1px] text-[7.5px] font-medium text-slate-700 focus:outline-none focus:ring-1 focus:ring-rose-300/40 mt-1 placeholder:text-slate-400 placeholder:text-[7px] placeholder:italic transition-all"
+                                               class="batch-catatan-potongan-dll w-full min-w-0 text-left bg-slate-50/70 hover:bg-white focus:bg-white border border-slate-200 focus:border-rose-400 rounded-md px-2 py-1 text-[11px] leading-tight font-medium text-slate-700 focus:outline-none focus:ring-1 focus:ring-rose-300/40 mt-1 placeholder:text-slate-400 placeholder:text-[10.5px] placeholder:italic transition-all"
                                                value="{{ $payroll->catatan_potongan_dll ?? '' }}"
-                                               placeholder="Ket..."
+                                               placeholder="Keterangan potongan..."
                                                title="Keterangan / rincian potongan lain-lain">
                                     @endif
                                 </td>
